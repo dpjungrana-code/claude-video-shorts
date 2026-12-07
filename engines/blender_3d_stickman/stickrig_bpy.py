@@ -38,6 +38,8 @@ PRESETS = {
     "detective":       dict(outfit="#D9C3A5", shoe="#3A3036", collar="#BFA582", glasses=True, belt="#6B5847"),
     "japanese_police": dict(outfit="#56688F", shoe="#1E1E24", collar="#C3D7EE", cap="police", badge=True,
                             belt="#24242C", scale=1.03),
+    "scammer":         dict(outfit="#0D0F18", shoe="#08090E", collar="#1A1E2E", head="#090B12", silhouette=True,
+                            scale=1.04),
 }
 
 FINGERS = (  # name, y offset at the knuckle row, proximal length, distal length, radius
@@ -430,7 +432,7 @@ class _NB:
         return LD.sock(n.outputs, "Result", "RGBA")
 
 
-def head_material(name, head_hex=HEAD_HEX):
+def head_material(name, head_hex=HEAD_HEX, silhouette=False):
     """Toon head material with the face composited into the albedo:
     base -> eye white -> pupils (masked by the white) -> catch-light -> blush -> eye ink -> mouth interior -> teeth
     -> mouth ink.  Keyframed Value nodes: eyes_idx, pupil_idx, mouth_idx, look_u, look_v (cell units)."""
@@ -471,16 +473,18 @@ def head_material(name, head_hex=HEAD_HEX):
     e_white, e_ink, e_blush = layer("eyes", "eyes_idx")
     p_ink, p_hi, _ = layer("pupils", "pupil_idx", look_u, look_v)
     m_ink, m_in, m_teeth = layer("mouth", "mouth_idx")
-    white = (0.97, 0.97, 0.97, 1.0)
-    ink = LD.lin4(INK_HEX)
+    white = LD.lin4("#FF5566") if silhouette else (0.97, 0.97, 0.97, 1.0)
+    ink = LD.lin4("#05060A") if silhouette else LD.lin4(INK_HEX)
     col = nb.mix(LD.lin4(head_hex), white, e_white)
     col = nb.mix(col, ink, nb.math("MULTIPLY", p_ink, e_white))
     col = nb.mix(col, white, nb.math("MULTIPLY", p_hi, e_white))
-    col = nb.mix(col, LD.lin4("#F49A9A"), nb.math("MULTIPLY", e_blush, 0.75))
+    if not silhouette:
+        col = nb.mix(col, LD.lin4("#F49A9A"), nb.math("MULTIPLY", e_blush, 0.75))
     col = nb.mix(col, ink, e_ink)
-    col = nb.mix(col, LD.lin4("#7A2530"), m_in)
-    col = nb.mix(col, white, m_teeth)
-    col = nb.mix(col, ink, m_ink)
+    if not silhouette:
+        col = nb.mix(col, LD.lin4("#7A2530"), m_in)
+        col = nb.mix(col, white, m_teeth)
+        col = nb.mix(col, ink, m_ink)
     nb.link(col, LD.toon_albedo_socket(mat))
     return mat
 
@@ -500,7 +504,8 @@ class Character:
         self.rng = np.random.RandomState(seed)
         self.coll = collection or bpy.context.scene.collection
         self.arm = build_armature(name, j, s, self.coll)
-        self.head_mat = head_material("head_" + name)
+        self.head_mat = head_material("head_" + name, head_hex=p.get("head", HEAD_HEX),
+                                      silhouette=bool(p.get("silhouette")))
         self.mesh = self._build_mesh()
         self.mesh.parent = self.arm
         mod = self.mesh.modifiers.new("Armature", "ARMATURE")
@@ -900,8 +905,9 @@ def act_think(ch, f0, f1, ctx):
     ch.hand("R", f1, ch.M("R", 0.05, -0.24, 1.13))
 
 
-def act_phone(ch, f0, f1, ctx, prop=None, pick_from=None, offset=None):
-    """Pick the phone up (if it is lying somewhere) and hold it to the right ear."""
+def act_phone(ch, f0, f1, ctx, prop=None, pick_from=None, offset=None, tremble=False):
+    """Pick the phone up (if it is lying somewhere) and hold it cleanly against the right ear/side of head
+    (never blocking nose, mouth, or eyes)."""
     f = f0 + T_IN
     if prop is not None and pick_from is not None:
         Mi = ch.world_matrix(f0).inverted()
@@ -917,11 +923,21 @@ def act_phone(ch, f0, f1, ctx, prop=None, pick_from=None, offset=None):
         ch.rot("spine", f, (0.02, 0, 0))
     elif prop is not None and not any(c.name.startswith("grip_") for c in prop.constraints):
         ch.attach(prop, "R", f0, offset=offset)
-    ch.hand("R", f, ch.M("R", 0.27, -0.05, 1.27))
+    ear_pose = ch.M("R", 0.34, 0.045, 1.33)
+    ch.hand("R", f, ear_pose)
     ch.curl("R", f, 0.85)
     ch.hand("L", f, ch.M("L", 0.20, -0.08, 0.68))
-    ch.head_add[f:f1, 2] -= 0.10
-    ch.hand("R", f1, ch.M("R", 0.27, -0.06, 1.27))
+    ch.head_add[f:f1, 2] -= 0.05
+    if tremble and f1 - f > 12:
+        k = 0
+        ft = f + 4
+        while ft < f1 - 4:
+            jit = 0.012 if (k % 2 == 0) else -0.012
+            ch.hand("R", ft, ear_pose + Vector((jit * 0.5, 0.0, jit)))
+            ch.hand("L", ft, ch.M("L", 0.20 + jit, -0.10, 0.70 + jit))
+            ft += 3
+            k += 1
+    ch.hand("R", f1, ear_pose)
 
 
 def act_hold(ch, f0, f1, ctx, prop=None, offset=None):

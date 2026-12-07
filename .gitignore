@@ -19,6 +19,7 @@ service_account*.json
 *.mp4
 *.MP4
 *.m4a
+*.mp4a
 *.aac
 *.flac
 *.ogg

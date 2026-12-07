@@ -7,10 +7,18 @@ name its own moves ("camera": [...]); otherwise CYCLE fills in, never repeating 
 import math
 
 MOVES = ("drone_fly_in", "window_push_in", "orbit_360", "ots", "ecu_hand", "ecu_eyes", "mcu", "dutch_tilt",
-         "low_angle", "high_angle", "crash_zoom", "medium", "wide", "establish", "tracking")
+         "low_angle", "high_angle", "crash_zoom", "medium", "wide", "establish", "tracking",
+         "street_wide", "street_patrol", "scammer_cutaway", "scammer_ots",
+         "hero_call", "hero_atm", "hero_dial", "eye_push")
 CYCLE = ("medium", "ecu_eyes", "ots", "dutch_tilt", "low_angle", "ecu_hand", "orbit_360", "high_angle",
          "crash_zoom", "window_push_in", "wide")
+MOVE_LOC = {
+    "street_wide": "street", "street_patrol": "street", "drone_fly_in": "street",
+    "scammer_cutaway": "callcenter", "scammer_ots": "callcenter",
+    "hero_call": "hero", "hero_atm": "hero", "hero_dial": "hero",
+}
 SHOT_LEN = 2.5
+DEAD_SILENCE = 0.35        # total dead silence (s) right before the drop boom
 WALK_SPEED = 0.95          # m/s  (stickrig_bpy.act_walk uses the same numbers)
 HALF_STRIDE = 0.36
 TURN_FRAMES = 6
@@ -41,19 +49,32 @@ def line_spans(lines, duration):
 
 
 def plan_shots(lines, duration, fps, main, seed=0):
-    """-> [{f0, f1, move, subject, counter, line, var}] covering frames 1..N+1 contiguously."""
+    """-> [{f0, f1, move, subject, counter, line, var, loc}] covering frames 1..N+1 contiguously."""
     spans = line_spans(lines, duration)
     shots, prev, k_cycle = [], None, seed % len(CYCLE)
     for i, (ln, (a, b)) in enumerate(zip(lines, spans)):
         L = b - a
-        n = max(1, int(round(L / SHOT_LEN)))
         cams = list(ln.get("camera") or [])
+        n = max(1, int(round(L / SHOT_LEN)))
+        if len(cams) > n and L >= len(cams) * 1.15:
+            n = len(cams)
         speaker = ln.get("speaker")
-        subject = ln.get("focus") or (speaker if speaker in ln.get("_cast", ()) else main)
-        counter = ln.get("counter")
+        cast = ln.get("_cast", ())
+        base_subject = ln.get("focus") or (speaker if speaker in cast else main)
+        base_counter = ln.get("counter")
         for k in range(n):
+            subject = base_subject
+            counter = base_counter
+            loc_over = None
             if k < len(cams):
-                move = cams[k]
+                spec = cams[k]
+                if isinstance(spec, dict):
+                    move = spec.get("move", "medium")
+                    subject = spec.get("subject", subject)
+                    counter = spec.get("counter", counter)
+                    loc_over = spec.get("loc")
+                else:
+                    move = spec
             else:
                 move = CYCLE[k_cycle % len(CYCLE)]
                 k_cycle += 1
@@ -62,9 +83,13 @@ def plan_shots(lines, duration, fps, main, seed=0):
                     k_cycle += 1
             if move not in MOVES:
                 move = "medium"
+            if move.startswith("scammer_") and "scammer" in cast:
+                subject = "scammer"
+            loc = loc_over or MOVE_LOC.get(move, "room")
             ta, tb = a + L * k / n, a + L * (k + 1) / n
             shots.append(dict(f0=t2f(ta, fps), f1=t2f(tb, fps), t0=round(ta, 3), t1=round(tb, 3), move=move,
-                              subject=subject, counter=counter, line=i, var=((i * 7 + k * 3) % 5 - 2) / 2.0))
+                              subject=subject, counter=counter, line=i, loc=loc,
+                              var=((i * 7 + k * 3) % 5 - 2) / 2.0))
             prev = move
     shots[-1]["f1"] = t2f(duration, fps) + 1
     return shots
@@ -76,16 +101,12 @@ OPEN_MOUTH = ("A", "AA", "O", "E")
 
 
 def qa_plan(lines, project, drop_frame=None, visemes=None):
-    """The 4 QA contact-sheet shots, each one frame, all through the same unobstructed-camera solver as FULL:
-      1 establish  wide two-shot inside the room: both characters + desk / clock / furniture
-      2 mcu        medium close-up of the protagonist: full face, glasses, expression (just after the drop)
-      3 ecu_hand   the black 5-finger hand gripping its prop
-      4 ots        over the protagonist's shoulder onto the other character while they talk (lip-sync)
+    """The 4 QA contact-sheet shots, each one frame, all through the same unobstructed-camera solver as FULL.
     project.json "qa": [{"line": i, "at": 0..1, "move": ..., "subject": ..., "counter": ..., "hand": "R"}]
-    replaces the automatic picks.  -> [{f0, f1, move, subject, counter, line, var, label, hand?}]"""
+    replaces the automatic picks.  -> [{f0, f1, move, subject, counter, line, var, label, loc?, hand?}]"""
     cast = list(project.get("cast") or {})
     main = cast[0] if cast else None
-    others = [c for c in cast if c != main]
+    others = [c for c in cast if c not in (main, "scammer")]
     enter = {n: (c.get("enter_line") or 0) for n, c in (project.get("cast") or {}).items()}
 
     def frame(i, at):
@@ -96,10 +117,11 @@ def qa_plan(lines, project, drop_frame=None, visemes=None):
         return [a.get("do") for a in action_list((ln.get("act") or {}).get(name))]
 
     def present(i):
-        return [n for n in cast if enter[n] <= i]
+        return [n for n in cast if n != "scammer" and enter[n] <= i]
 
     def shot(f, move, subject, counter, i, label, **kw):
-        d = dict(f0=f, f1=f + 1, move=move, subject=subject, counter=counter, line=i, var=0.0, label=label)
+        d = dict(f0=f, f1=f + 1, move=move, subject=subject, counter=counter, line=i, var=0.0, label=label,
+                 loc=kw.pop("loc", MOVE_LOC.get(move, "room")))
         d.update(kw)
         return d
 
@@ -108,15 +130,33 @@ def qa_plan(lines, project, drop_frame=None, visemes=None):
         out = []
         for k, q in enumerate(custom[:8]):
             i = int(q.get("line", 0))
-            out.append(shot(frame(i, float(q.get("at", 0.5))), q.get("move", "medium"), q.get("subject", main),
+            mv = q.get("move", "medium")
+            out.append(shot(frame(i, float(q.get("at", 0.5))), mv, q.get("subject", main),
                             q.get("counter"), i, q.get("label", "qa%d" % (k + 1)),
-                            **{k2: q[k2] for k2 in ("hand", "var", "pane") if k2 in q}))
+                            **{k2: q[k2] for k2 in ("hand", "var", "pane", "loc") if k2 in q}))
         return out
 
     n = len(lines)
+    all_cams = [c if isinstance(c, str) else c.get("move", "") for ln in lines for c in (ln.get("camera") or [])]
+    multi_loc = ("scammer" in cast) or any(m in all_cams for m in ("street_wide", "street_patrol", "hero_dial", "hero_call"))
+    if multi_loc:
+        i_phone = next((i for i in range(n) if "phone" in acts(lines[i], main) and i > 0), min(3, n - 1))
+        i_scam = next((i for i in range(n) if "scammer_cutaway" in (lines[i].get("camera") or [])), min(1, n - 1))
+        i_hero = next((i for i in range(n) if "hero_dial" in (lines[i].get("camera") or [])),
+                      next((i for i in range(n) if "hero_call" in (lines[i].get("camera") or [])), 0))
+        h_move = "hero_dial" if "hero_dial" in all_cams else "hero_call"
+        return [
+            shot(frame(0, 0.2), "street_wide", main, None, 0, "Fukuoka Night Street + Patrol Car"),
+            shot(frame(i_phone, 0.35), "mcu", main, None, i_phone, "Moody 11PM Apartment (Phone at Ear)"),
+            shot(frame(i_scam, 0.35), "scammer_cutaway", "scammer" if "scammer" in cast else main, None, i_scam,
+                 "Dark Scammer Silhouette Cutaway"),
+            shot(frame(i_hero, 0.45), h_move, main, None, i_hero, "Hero Prop ECU (110 Dial + Fingers)"),
+        ]
+
     out = []
     # 1 -- establish: the last line before the CTA with everybody in the room and nobody walking
-    pool = [i for i in range(n) if len(present(i)) == len(cast) and not any("walk" in acts(lines[i], c) for c in cast)]
+    room_cast = [c for c in cast if c != "scammer"]
+    pool = [i for i in range(n) if len(present(i)) == len(room_cast) and not any("walk" in acts(lines[i], c) for c in room_cast)]
     i1 = ([i for i in pool if i < n - 1] or pool or [n // 2])[-1]
     out.append(shot(frame(i1, 0.5), "establish", main, others[0] if others else None, i1, "wide room"))
     # 2 -- protagonist close-up, ~0.7 s after the drop (the twist face) or mid-film
@@ -143,7 +183,7 @@ def qa_plan(lines, project, drop_frame=None, visemes=None):
         i3, spec = pick
         side = spec.get("side", "L") if spec.get("do") == "pocket_grab" else "R"
         if spec.get("do") == "phone" and spec.get("pick"):
-            f3 = lines[i3]["f0"] + PICK_GRIP            # fingers closed round the phone, lifting it off the desk
+            f3 = lines[i3]["f0"] + PICK_GRIP
         else:
             f3 = frame(i3, 0.6 if spec.get("do") != "pocket_grab" else 0.25)
         out.append(shot(f3, "ecu_hand", main, None, i3, "hand grip", hand=side))
@@ -177,7 +217,6 @@ def walk_footsteps(t_start, dist, fps):
     tw0 = t_start + TURN_FRAMES / fps
     T = dist / WALK_SPEED + 2.0 / fps
     out, k = [], 1
-    # invert the smootherstep numerically
     while k * HALF_STRIDE < dist:
         target = k * HALF_STRIDE / dist
         lo, hi = 0.0, 1.0
@@ -191,17 +230,39 @@ def walk_footsteps(t_start, dist, fps):
     return out
 
 
-def sound_events(lines, shots, duration, fps, cast_spawn, drop_line=None):
-    """Sound cue list [{t, kind, gain}] from cuts, per-line cues, walks and the drop."""
+def sound_events(lines, shots, duration, fps, cast_spawn, drop_line=None, drop_time=None):
+    """Sound cue list [{t, kind, gain}] from cuts (whip-pan on location switch), accelerating heartbeat,
+    per-line SFX, footsteps, and the 0.35 s dead-silence + sub-bass drop."""
     ev = []
-    for sh in shots[1:]:
-        ev.append(dict(t=max(0.0, sh["t0"] - 0.16), kind="cam_whoosh", gain=0.22))
+    td = drop_time if drop_time is not None else (
+        lines[drop_line]["t0"] if (drop_line is not None and 0 < drop_line < len(lines)) else None
+    )
+    for prev, cur in zip(shots, shots[1:]):
+        if cur.get("loc", "room") != prev.get("loc", "room") or cur["move"] == "crash_zoom":
+            ev.append(dict(t=max(0.0, cur["t0"] - 0.14), kind="whip", gain=0.45))
+        else:
+            ev.append(dict(t=max(0.0, cur["t0"] - 0.16), kind="cam_whoosh", gain=0.22))
+
     pos = {k: tuple(v) for k, v in cast_spawn.items()}
     spans = line_spans(lines, duration)
     for i, (ln, (a, b)) in enumerate(zip(lines, spans)):
         for cue in ln.get("sfx") or []:
-            kind, at, gain = cue["kind"], float(cue.get("at", 0.0)), float(cue.get("gain", 0.6))
-            reps, every = int(cue.get("repeat", 1)), float(cue.get("every", 0.8))
+            kind = cue["kind"]
+            at = float(cue.get("at", 0.0))
+            gain = float(cue.get("gain", 0.6))
+            if cue.get("until_drop") and td is not None:
+                t_cur = a + at
+                t_lim = td - DEAD_SILENCE - 0.12
+                step0 = float(cue.get("every", 0.78))
+                step1 = float(cue.get("every_end", 0.40))
+                span = max(0.5, t_lim - t_cur)
+                while t_cur < t_lim:
+                    u = min(1.0, max(0.0, (t_cur - (a + at)) / span))
+                    ev.append(dict(t=t_cur, kind=kind, gain=round(gain * (0.70 + 0.35 * u), 3)))
+                    t_cur += step0 + (step1 - step0) * (u ** 1.15)
+                continue
+            reps = int(cue.get("repeat", 1))
+            every = float(cue.get("every", 0.8))
             for r in range(reps):
                 t = a + at + r * every
                 if t < b:
@@ -218,10 +279,14 @@ def sound_events(lines, shots, duration, fps, cast_spawn, drop_line=None):
                     pos[name] = (x1, y1)
                 if spec.get("dur"):
                     ta += t2f(spec["dur"], fps) / fps - 1.0 / fps
-    if drop_line is not None and 0 < drop_line < len(lines):
-        td = lines[drop_line]["t0"]
-        ev.append(dict(t=max(0.0, td - 0.3 - 1.7), kind="riser", gain=0.45))
+
+    if td is not None:
+        # Remove any non-drop event starting inside the 0.35s dead-silence window [td - DEAD_SILENCE, td)
+        h0, h1 = td - DEAD_SILENCE, td
+        ev = [e for e in ev if not (h0 - 0.02 <= e["t"] < h1)]
+        ev.append(dict(t=max(0.0, td - DEAD_SILENCE - 1.7), kind="riser", gain=0.48))
         ev.append(dict(t=td, kind="boom", gain=1.0))
-        ev.append(dict(t=td, kind="subdrop", gain=0.7))
+        ev.append(dict(t=td, kind="subdrop", gain=0.80))
+        ev.append(dict(t=td, kind="bass_drop", gain=0.65))
     ev.sort(key=lambda e: e["t"])
     return ev

@@ -14,6 +14,7 @@ FULL : every frame as f_0001.png ...; existing frames are kept, so a re-run afte
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -103,7 +104,9 @@ def main():
     LD.key_lights(scene, mood=P.get("mood", "night"))
     log("engine", eng, "| %dx%d @ %d fps, %d frames, mode %s" % (W, H, fps, N, a.mode))
 
-    S = SETS.build(P.get("set", "fukuoka_room"), scene, a.glb_dir, P.get("glb"), P.get("props"))
+    tex_dir = os.path.join(os.path.dirname(os.path.abspath(a.timeline)), "textures")
+    S = SETS.build(P.get("set", "fukuoka_room"), scene, a.glb_dir, P.get("glb"), P.get("props"),
+                   tex_dir=tex_dir if os.path.isdir(tex_dir) else None)
     log("set built:", len(S.props), "props")
 
     ccoll = bpy.data.collections.new("Cast")
@@ -143,8 +146,11 @@ def main():
                     pname = spec.get("prop", {"phone": "phone", "hold": "case_file", "pocket_grab": "atm_card"}[do])
                     prop = S.props.get(pname)
                     kw = dict(prop=prop, offset=SETS.GRIP_OFFSET.get(pname))
-                    if do == "phone" and spec.get("pick") and prop is not None:
-                        kw["pick_from"] = tuple(prop.location)
+                    if do == "phone":
+                        if spec.get("pick") and prop is not None:
+                            kw["pick_from"] = tuple(prop.location)
+                        if spec.get("tremble"):
+                            kw["tremble"] = True
                     if do == "pocket_grab":
                         kw["side"] = spec.get("side", "L")
                 elif do == "point":
@@ -165,7 +171,8 @@ def main():
     # ------------------------------------------------------------------ camera (unobstructed-camera solver)
     occ = CD.Occluders(S.occluders, chars, bpy.context.evaluated_depsgraph_get())
     log("camera occluders:", ", ".join(sorted(occ.trees)))
-    D = CD.Director(scene, S.room, fps, chars, S.props, S.anchors, occluders=occ, log=log)
+    D = CD.Director(scene, S.room, fps, chars, S.props, S.anchors, occluders=occ,
+                    rooms=getattr(S, "rooms", None), log=log)
     qa_shots = None
     if a.mode == "QA" and not a.frames:
         log("camera audit of the FULL timeline:")
@@ -197,7 +204,10 @@ def main():
             dflt = "camera" if (spk == name or spk not in chars) else spk
             spec = (ln.get("look") or {}).get(name, dflt)
             if spec == "camera":
-                return D.cam_pos(f)
+                cp = D.cam_pos(f)
+                if cp is not None and (cp - ch.world_point(f, "head")).length < 12.0:
+                    return cp
+                return None
             if spec == "front":
                 return None
             if spec == "down":
@@ -207,6 +217,64 @@ def main():
         ch.bake_face(look)
         ch.flush()
     log("eyes, blinks, lip-sync keyed")
+
+    # ------------------------------------------------------------------ animated scene props & lights
+    anim = getattr(S, "animated", None) or {}
+    if "patrol_lights" in anim:
+        lamps = anim["patrol_lights"]
+        pflash = anim.get("patrol_flash")
+        for f in range(1, N + 1, 7):
+            left_on = ((f // 7) % 2) == 0
+            for idx, (lo, mat) in enumerate(lamps):
+                emi = mat.node_tree.nodes.get("Emission")
+                if emi is not None:
+                    emi.inputs["Strength"].default_value = 12.0 if ((idx == 0) == left_on) else 0.6
+                    emi.inputs["Strength"].keyframe_insert("default_value", frame=f)
+            if pflash is not None:
+                pflash.data.energy = 260.0 if left_on else 170.0
+                pflash.data.energy_key = pflash.data.keyframe_insert("energy", frame=f)
+                pflash.location.x = 2.05 if left_on else 2.75
+                pflash.keyframe_insert("location", frame=f)
+    if "hero_atm_card" in anim:
+        card = anim["hero_atm_card"]
+        base_loc = card.location.copy()
+        base_rot = card.rotation_euler.copy()
+        for f in range(1, N + 1, 3):
+            t = f / fps
+            card.location = (base_loc.x, base_loc.y, base_loc.z + 0.025 * math.sin(t * 2.4))
+            card.rotation_euler = (base_rot.x + 0.06 * math.sin(t * 1.7),
+                                   base_rot.y + 0.08 * math.cos(t * 1.3),
+                                   base_rot.z + 0.05 * math.sin(t * 1.1))
+            card.keyframe_insert("location", frame=f)
+            card.keyframe_insert("rotation_euler", frame=f)
+    if "hero_phone_call" in anim:
+        hp = anim["hero_phone_call"]
+        base_loc = hp.location.copy()
+        buzz_ts = [e["t"] for e in tl.get("events", []) if e["kind"] == "phone_buzz"]
+        for f in range(1, N + 1, 2):
+            t = (f - 1) / fps
+            vib = any(0.0 <= t - bt <= 0.65 for bt in buzz_ts)
+            dx = 0.004 * (1 if (f % 4 == 0) else -1) if vib else 0.0
+            hp.location = (base_loc.x + dx, base_loc.y, base_loc.z)
+            hp.keyframe_insert("location", frame=f)
+    if "hero_dial_hand" in anim:
+        dh = anim["hero_dial_hand"]
+        kh = SR.Keys(dh, "hero_dial_hand_act")
+        # keypad button offsets in world space for 1 -> 1 -> 0
+        key_pos = {"dtmf1": Vector((-50.032, -0.042, 1.245)), "dtmf0": Vector((-50.002, -0.052, 1.158))}
+        rest_p = Vector((-49.94, -0.08, 1.15))
+        kh.vec("location", 1, rest_p, "BEZIER")
+        dtmf_ev = [e for e in tl.get("events", []) if e["kind"] in key_pos]
+        for e in dtmf_ev:
+            fc = SP.t2f(e["t"], fps)
+            tgt_p = key_pos[e["kind"]]
+            hover_p = tgt_p + Vector((0.02, -0.035, 0.0))
+            kh.vec("location", max(1, fc - 4), hover_p, "BEZIER")
+            kh.vec("location", fc, tgt_p, "BEZIER")
+            kh.vec("location", fc + 3, hover_p, "BEZIER")
+        if not dtmf_ev:
+            kh.vec("location", 1, key_pos["dtmf1"], "BEZIER")
+        kh.flush()
 
     LD.line_art(scene, color=P.get("ink", "#1B1820"), thickness=P.get("line_thickness"))
     log("line art on")

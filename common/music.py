@@ -6,7 +6,11 @@
   sfx(kind, seed)                procedural SFX (v1 kinds + typewriter, paper_flip, marker, bass_drop,
                                  glitch, stinger, horror_riser, clock_tick, bass_hit, swell, check, cam_whoosh;
                                  v2.1 UI: mouse_click, bell_chime, phone_buzz, alarm, beep, radar_ping, card_slam,
-                                 glass_crack, buzzer, power_down, denied)
+                                 glass_crack, buzzer, power_down, denied;
+                                 v3 cinema: siren_jp, door_slam, car_engine, dtmf1..dtmf9/dtmf0, whip, resolve_chord,
+                                 sweat_sting)
+  ambience(kind, dur, seed)      city | room | callcenter | stage  (stereo, RMS 1/4)
+  pulse_bed(dur, t_build0, t_build1, t_end, seed)   dark pulsing underscore that accelerates and opens up
   resolve_cues(genre, cues)      semantic scene cues (reveal, pin, type, stamp, ...) -> concrete SFX
   master(in_wav, out_wav, ...)   -14 LUFS integrated, -1 dBTP true peak (4x oversampled limiter,
                                  measured with ffmpeg ebur128 and iterated)
@@ -227,6 +231,9 @@ def sfx(kind, seed=0):
     v = _sfx_v21(kind, rng, seed)
     if v is not None:
         return v
+    v = _sfx_v3(kind, rng, seed)
+    if v is not None:
+        return v
     return _classic(kind, rng, seed)
 
 
@@ -358,6 +365,139 @@ def _sfx_v21(kind, rng, seed):
         y = np.sin(2 * np.pi * 330 * t) * ((t < 0.16)) + np.sin(2 * np.pi * 247 * t) * ((t > 0.2) & (t < 0.4))
         return _norm(_lp(y, 3000) * 0.8)
     return None
+
+
+DTMF = {"1": (697, 1209), "2": (697, 1336), "3": (697, 1477), "4": (770, 1209), "5": (770, 1336),
+        "6": (770, 1477), "7": (852, 1209), "8": (852, 1336), "9": (852, 1477), "0": (941, 1336),
+        "*": (941, 1209), "#": (941, 1477)}
+
+
+def _sfx_v3(kind, rng, seed):
+    """v3 cinema SFX (None for other kinds)."""
+    if kind == "siren_jp":                                        # approaching 'pee-poh' (960 / 770 Hz), 4.5 s
+        n = int(4.5 * SR)
+        t = np.arange(n) / SR
+        hi = (np.floor(t / 0.65) % 2) == 0
+        f = np.where(hi, 960.0, 770.0) * (1 + 0.012 * np.exp(-t / 1.2))          # slight Doppler as it nears
+        ph = 2 * np.pi * np.cumsum(f) / SR
+        y = np.sin(ph) + 0.35 * np.sin(2 * ph) + 0.15 * np.sin(3 * ph)
+        edge = np.minimum(1, np.abs(((t + 0.325) % 0.65) - 0.325) / 0.012)          # soft tone switches
+        approach = (0.12 + 0.88 * np.clip(t / 3.6, 0, 1) ** 1.6) * np.minimum(1, (4.5 - t) / 0.25)
+        y = y * edge * approach
+        cut = 900 + 4500 * np.clip(t / 3.6, 0, 1)                                    # distance low-pass opens
+        y = np.concatenate([_lp(y[i:i + SR // 4], float(cut[i])) for i in range(0, n, SR // 4)])[:n]
+        return _norm(_st(y, 0.3, seed))
+    if kind == "door_slam":                                       # car door: body thump + latch click
+        n = int(0.7 * SR)
+        t = np.arange(n) / SR
+        y = np.sin(2 * np.pi * (62 + 60 * np.exp(-t / 0.03)) * t) * _env(t, 0.001, 0.12) * 1.2
+        y += _lp(rng.normal(0, 1, n), 900) * _env(t, 0.0005, 0.04)
+        tt = np.clip(t - 0.012, 0, None)
+        y += _hp(rng.normal(0, 1, n), 2500) * _env(tt, 0.0002, 0.008) * (t > 0.012) * 0.7
+        return _norm(_st(y, 0.2, seed))
+    if kind == "car_engine":                                      # idling engine rumble pulling up, 3 s
+        n = int(3.0 * SR)
+        t = np.arange(n) / SR
+        rpm = 28 + 14 * np.exp(-t / 0.9)
+        ph = 2 * np.pi * np.cumsum(rpm) / SR
+        y = (np.sin(ph) + 0.6 * np.sin(2 * ph + 1) + 0.3 * np.sin(3 * ph + 2)) * (0.8 + 0.2 * np.sin(ph / 2))
+        y = _lp(y + 0.3 * _lp(rng.normal(0, 1, n), 200), 400) * np.minimum(1, t / 0.4) * np.minimum(1, (3.0 - t) / 0.6)
+        return _norm(_st(y, 0.25, seed))
+    if kind.startswith("dtmf") and kind[4:] in DTMF:               # keypad tone, 0.16 s
+        lo, hi = DTMF[kind[4:]]
+        n = int(0.16 * SR)
+        t = np.arange(n) / SR
+        y = (np.sin(2 * np.pi * lo * t) + np.sin(2 * np.pi * hi * t)) * np.minimum(1, t / 0.004) * \
+            np.minimum(1, (0.16 - t) / 0.01)
+        y[:int(0.006 * SR)] += _hp(rng.normal(0, 1, int(0.006 * SR)), 3000) * 0.4                      # key tap
+        return _norm(y)
+    if kind == "whip":                                            # whip-pan whoosh: fast, bright, short
+        y = AU.whoosh(0.32, seed=seed, up=True, lo=500, hi=9000)
+        y = y / (np.abs(y).max() + 1e-9)
+        n = len(y)
+        y *= np.linspace(0.4, 1.0, n)[:, None] if y.ndim == 2 else np.linspace(0.4, 1.0, n)
+        return _norm(y)
+    if kind == "resolve_chord":                                   # warm relief: major add9 swell, 5 s
+        n = int(5.0 * SR)
+        t = np.arange(n) / SR
+        env = np.minimum(1, t / 1.2) * np.minimum(1, (5.0 - t) / 1.8)
+        y = np.zeros((n, 2))
+        for k, f in enumerate((130.81, 196.0, 261.63, 329.63, 392.0, 587.33)):
+            for side, det in ((0, -0.25), (1, 0.25)):
+                y[:, side] += np.sin(2 * np.pi * f * (1 + det / 100) * t + k) * (0.5 if k else 0.8) * env
+        y[:, 0] += _pianoish(523.25, 5.0, 0.4)[:n]
+        y[:, 1] += _pianoish(659.25, 5.0, 0.35)[:n]
+        return _norm(_lp(y.T, 3200).T)
+    if kind == "sweat_sting":                                     # tense high string swell, 1.6 s
+        n = int(1.6 * SR)
+        t = np.arange(n) / SR
+        y = sum(np.sin(2 * np.pi * f * t + i) for i, f in enumerate((1174.7, 1244.5, 1318.5)))
+        y = y * (t / t[-1]) ** 2 * (1 + 0.3 * np.sin(2 * np.pi * 7 * t))
+        y[-int(0.02 * SR):] *= np.linspace(1, 0, int(0.02 * SR))
+        return _norm(_st(_lp(y, 4000), 0.4, seed))
+    return None
+
+
+def ambience(kind, dur, seed=9):
+    """Location bed (stereo, RMS 1/4): city street at night, apartment room tone with the city behind glass,
+    call-centre hum, or the near-silent hero stage."""
+    n = int(dur * SR) + 1
+    rng = np.random.RandomState(seed)
+    t = np.arange(n) / SR
+    if kind == "city":
+        y = AU.lowpass(rng.normal(0, 1, (2, n)), 260).T * 1.0                        # traffic rumble
+        y += AU.bandpass(rng.normal(0, 1, (2, n)), 500, 1800).T * 0.12 * AU.smooth_env(n, 0.3, rng, 0.2, 1)[:, None]
+        y += AU.wind(dur + 0.01, seed)[:n] * 0.35
+        for k in range(int(dur / 7) + 1):                                             # a car passing now and then
+            c = rng.uniform(0, dur)
+            g = np.exp(-((t - c) / 1.4) ** 2)
+            y += (AU.lowpass(rng.normal(0, 1, n), 700) * g * 0.8)[:, None] * np.array([0.6 + 0.4 * (k % 2), 1.0 - 0.4 * (k % 2)])
+    elif kind == "room":
+        y = AU.lowpass(rng.normal(0, 1, (2, n)), 140).T * 0.7                        # city through the glass
+        y += np.sin(2 * np.pi * 50 * t)[:, None] * 0.04                               # fridge / mains hum
+        y += AU.lowpass(rng.normal(0, 1, (2, n)), 3000).T * 0.03
+    elif kind == "callcenter":
+        y = (np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 120 * t) + 0.25 * np.sin(2 * np.pi * 180 * t))[:, None] * 0.5
+        y = y + AU.bandpass(rng.normal(0, 1, (2, n)), 3000, 9000).T * 0.05 * (1 + 0.5 * np.sin(2 * np.pi * 0.3 * t))[:, None]
+        y += AU.lowpass(rng.normal(0, 1, (2, n)), 200).T * 0.4
+    else:
+        y = AU.lowpass(rng.normal(0, 1, (2, n)), 90).T * 0.3
+    return _rmsnorm(np.asarray(y, np.float64))
+
+
+def pulse_bed(dur, t0=6.0, t1=26.0, t_end=None, seed=5):
+    """Dark pulsing underscore: a low filtered synth pulse whose tempo (84 -> 132 bpm 8ths), level and filter
+    rise from t0 to t1 (the threat), then it decays after t_end.  Stereo, RMS 1/4 at full intensity."""
+    n = int(dur * SR) + 1
+    rng = np.random.RandomState(seed)
+    out = np.zeros(n)
+    t_end = t1 if t_end is None else t_end
+    t = 0.0
+    k = 0
+    while t < dur:
+        u = min(1.0, max(0.0, (t - t0) / max(0.1, t1 - t0)))
+        bpm = 84 + 48 * u ** 1.3
+        step = 60.0 / bpm / 2
+        a = int(t * SR)
+        m = int(min(step * 0.9, 0.3) * SR)
+        if a + m < n:
+            tt = np.arange(m) / SR
+            f = (55.0 if k % 4 else 55.0 * 1.5) * (2 if k % 8 == 7 else 1)
+            ph = 2 * np.pi * f * tt
+            saw = 2 * ((ph / (2 * np.pi)) % 1) - 1
+            note = (saw * 0.7 + np.sin(ph) * 0.6) * np.exp(-tt / (0.06 + 0.1 * u))
+            out[a:a + m] += note * (0.35 + 0.65 * u) * (1.0 if k % 2 == 0 else 0.7)
+        t += step
+        k += 1
+    lvl = np.clip((np.arange(n) / SR - (t0 - 3.0)) / 3.0, 0.15, 1.0)
+    after = np.arange(n) / SR - t_end
+    lvl *= np.where(after > 0, np.exp(-np.clip(after, 0, None) / 1.2), 1.0)
+    cut = 300 + 1700 * np.clip((np.arange(n) / SR - t0) / max(0.1, t1 - t0), 0, 1)
+    blk = SR // 8
+    y = np.concatenate([_lp(out[i:i + blk], float(cut[i])) for i in range(0, n, blk)])[:n] * lvl
+    y += AU.lowpass(rng.normal(0, 1, n), 60) * 0.1 * lvl
+    st = np.stack([y, np.roll(y, int(0.0007 * SR))], 1)
+    return (st / 4.0).astype(np.float32)
 
 
 # semantic cue -> concrete sound per genre ("" = silent)

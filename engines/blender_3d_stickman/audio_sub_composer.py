@@ -172,13 +172,77 @@ def visemes_per_frame(words_sp, v, nframes, fps):
 
 
 # ====================================================================== prepare
-def find_voiceover(work):
-    if not work or not os.path.isdir(work):
-        return None
-    for f in sorted(os.listdir(work)):
-        if re.fullmatch(r"voiceover\.(wav|m4a|mp3|aac|flac)", f, re.I):
-            return os.path.join(work, f)
+def _find_timing_sidecar(voice_path):
+    stem = os.path.splitext(voice_path)[0]
+    for ext in (".srt", ".json", ".SRT", ".JSON"):
+        p = stem + ext
+        if os.path.exists(p):
+            return p
     return None
+
+
+def _render_warning_card(build_dir):
+    """Pre-render 640x360 dark crimson warning banner with Noto Sans Devanagari Bold text '⚠ खाता फ्रिज!'."""
+    try:
+        tex_dir = os.path.join(build_dir, "textures")
+        os.makedirs(tex_dir, exist_ok=True)
+        out_png = os.path.join(tex_dir, "warning_card.png")
+        ass_path = os.path.join(tex_dir, "_warning_card.ass")
+        fdir = os.path.dirname(font_path()).replace(":", "\\:")
+        ass_txt = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Warn,%s,68,&H00FFFFFF,&H0000D7FF,&H00120822,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,24,24,0,1
+Style: Sub,%s,34,&H0066C8FF,&H00FFFFFF,&H00120822,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,24,24,36,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 1,0:00:00.00,0:00:05.00,Warn,,0,0,0,,{\\c&H0038D0FF&}! {\\c&H00FFFFFF&}खाता फ्रिज!
+Dialogue: 1,0:00:00.00,0:00:05.00,Sub,,0,0,0,,BANK ACCOUNT FROZEN
+""" % (FAMILY, FAMILY)
+        open(ass_path, "w", encoding="utf-8").write(ass_txt)
+        vf = ("drawbox=x=10:y=10:w=620:h=340:color=0xFF2438@0.95:t=8,"
+              "drawbox=x=20:y=20:w=600:h=320:color=0x300814@0.85:t=fill,"
+              "ass=%s:shaping=complex:fontsdir=%s" % (ass_path.replace(":", "\\:"), fdir))
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x16060E:s=640x360:d=0.2",
+                        "-vf", vf, "-frames:v", "1", out_png], check=True)
+        return out_png
+    except Exception as e:  # noqa: BLE001
+        print("warning_card pre-render skipped:", e)
+        return None
+
+
+def _compute_drop_time(timed, drop, own_audio=None):
+    if drop is None or not (0 <= drop < len(timed)):
+        return None
+    td = timed[drop]["t0"]
+    if own_audio is not None:
+        # If there is a natural pause >= 0.25s right before "के" inside line `drop`, snap drop_time there
+        txt = timed[drop]["text"]
+        if "के" in txt:
+            v_m = VO._voiced(own_audio)
+            f0 = max(0, int(timed[drop]["t0"] * 100))
+            f1 = min(len(v_m), int(timed[drop]["t1"] * 100))
+            # scan first 60% of line for a pause >= 25 frames (0.25s) followed by speech
+            mid = f0 + int((f1 - f0) * 0.65)
+            i = f0
+            while i < mid:
+                if not v_m[i]:
+                    j = i
+                    while j < mid and not v_m[j]:
+                        j += 1
+                    if j - i >= 25 and i > f0 and j < f1:
+                        return round(j * 0.01, 3)
+                    i = j
+                else:
+                    i += 1
+    return td
 
 
 def prepare(a):
@@ -190,11 +254,17 @@ def prepare(a):
     lines = P["lines"]
     drop = P.get("drop_line")
     sp = [spoken_tokens(ln["text"], say_as) for ln in lines]
-    own = find_voiceover(a.work)
+    own = VO.find_own_voice(a.work)
     words_sp, spans = [], []
+    own_v = None
     if own:
         print("voice: your recording", own)
-        v, ws, spans = VO.align_audio(own, [" ".join(t[0]) for t in sp])
+        conv = os.path.join(a.build, "own_voice_norm.wav")
+        VO.convert_own_voice(own, conv, lufs=-14.0, tp=-1.5)
+        timing_path = _find_timing_sidecar(own)
+        v, ws, spans = VO.align_own_voice(conv, [" ".join(t[0]) for t in sp],
+                                          timing=timing_path, use_whisper=True, language="ne")
+        own_v = v
         words_sp = ws
     else:
         lead, gap, dgap = float(P.get("lead_in", 0.6)), float(P.get("gap", 0.24)), float(P.get("drop_gap", 0.62))
@@ -206,7 +276,8 @@ def prepare(a):
                 t += g
             voice = ln.get("voice") or vcfg.get("name", "ne-NP-SagarNeural")
             rate = ln.get("rate") or vcfg.get("rate", "+12%")
-            vi, ws = VO.tts_sentence(" ".join(sp[i][0]), voice, rate)
+            pitch = ln.get("pitch") or vcfg.get("pitch")
+            vi, ws = VO.tts_sentence(" ".join(sp[i][0]), voice, rate, pitch=pitch)
             parts.append(vi.astype(np.float32))
             words_sp += [dict(w=w, t0=t + x0, t1=t + x1, s=i) for w, x0, x1 in ws]
             spans.append((t, t + len(vi) / SR))
@@ -215,23 +286,28 @@ def prepare(a):
         print("voice: edge-tts %s %s" % (vcfg.get("name", "ne-NP-SagarNeural"), vcfg.get("rate", "+12%")))
     dmin, dmax = (P.get("duration") or {}).get("min", 60.0), (P.get("duration") or {}).get("max", 62.0)
     vo_end = spans[-1][1]
-    D = max(dmin, vo_end + float(P.get("tail", 1.2)), len(v) / SR if own else 0.0)
-    if D > dmax + 1e-6:
-        raise SystemExit("DURATION: the voice runs %.1f s (+ tail) > %.0f s.  Raise voice.rate (now %s) or trim the "
-                         "script." % (vo_end, dmax, vcfg.get("rate", "+12%")))
+    if own:
+        D = max(len(v) / SR, vo_end + float(P.get("tail", 1.2)))
+        if D < dmin or D > dmax + 1e-6:
+            print("note: custom voiceover duration %.2f s (project target %.0f-%.0f s)" % (D, dmin, dmax))
+    else:
+        D = max(dmin, vo_end + float(P.get("tail", 1.2)))
+        if D > dmax + 1e-6:
+            raise SystemExit("DURATION: the voice runs %.1f s (+ tail) > %.0f s.  Raise voice.rate (now %s) or trim the "
+                             "script." % (vo_end, dmax, vcfg.get("rate", "+12%")))
     N = int(round(D * fps))
     D = N / fps
     v = np.concatenate([v, np.zeros(max(0, int(D * SR) - len(v)), np.float32)])[:int(D * SR)]
     wavfile.write(os.path.join(a.build, "voice.wav"), SR, (np.clip(v, -1, 1) * 32767).astype(np.int16))
 
-    # display words (say-as groups merged back), per line timing
+    # display words (say-as groups merged back), per line timing (works for BOTH own voice and TTS)
     words_disp = []
     for i in range(len(lines)):
         wl = [w for w in words_sp if w["s"] == i]
-        if own:
-            words_disp += wl
-        else:
+        if len(wl) == len(sp[i][0]):
             words_disp += to_display(wl, sp[i][1][:len(wl)], sp[i][2], i)
+        else:
+            words_disp += wl
     timed = []
     for i, ln in enumerate(lines):
         d = dict(ln)
@@ -244,11 +320,13 @@ def prepare(a):
     timed[-1]["f1"] = N + 1
     shots = SP.plan_shots(timed, D, fps, main=list(P["cast"])[0])
     spawn = {n: c.get("spawn", (0, 0)) for n, c in P["cast"].items()}
-    events = SP.sound_events(timed, shots, D, fps, spawn, drop)
+    td = _compute_drop_time(timed, drop, own_audio=own_v)
+    events = SP.sound_events(timed, shots, D, fps, spawn, drop, drop_time=td)
     vis = visemes_per_frame(words_sp, v, N, fps)
+    _render_warning_card(a.build)
     tl = dict(project=P, fps=fps, frames=N, duration=D, lines=timed, shots=shots, events=events, visemes=vis,
-              words=words_disp, drop_frame=SP.t2f(timed[drop]["t0"], fps) if drop else None,
-              drop_time=timed[drop]["t0"] if drop else None, voice_end=vo_end, own_voice=bool(own))
+              words=words_disp, drop_frame=SP.t2f(td, fps) if td is not None else None,
+              drop_time=td, voice_end=vo_end, own_voice=bool(own))
     json.dump(tl, open(os.path.join(a.build, "timeline.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     W, H = (1920, 1080) if P.get("aspect_ratio") == "16:9" else (1080, 1920)
     write_ass(os.path.join(a.build, "subs.ass"), words_disp, D, W, H, vo_end)
@@ -344,6 +422,32 @@ def _smooth_gain(target, att=0.06, rel=0.35):
     return g
 
 
+def _ambience_track(tl, D, n):
+    """Build 4-location crossfaded ambience bed (city | room | callcenter | stage) across shots."""
+    loc_map = {"street": "city", "room": "room", "callcenter": "callcenter", "hero": "stage"}
+    shots = tl.get("shots") or []
+    needed = sorted({loc_map.get(sh.get("loc", "room"), "room") for sh in shots} or {"room"})
+    beds = {k: MU.ambience(k, D, seed=11 + i)[:n] for i, k in enumerate(needed)}
+    weights = {k: np.zeros(n, np.float32) for k in needed}
+    fade = int(0.15 * SR)
+    for sh in shots:
+        k = loc_map.get(sh.get("loc", "room"), "room")
+        i0 = max(0, min(n, int(sh["t0"] * SR)))
+        i1 = max(i0, min(n, int(sh["t1"] * SR)))
+        weights[k][i0:i1] = 1.0
+    # smooth weights at boundaries so crossfades are click-free
+    amb = np.zeros((n, 2), np.float32)
+    tot = np.zeros(n, np.float32)
+    win = max(1, fade)
+    ker = np.ones(win, np.float32) / win
+    for k, w in weights.items():
+        ws = np.convolve(w, ker, mode="same")
+        tot += ws
+        amb += beds[k] * ws[:, None]
+    amb /= np.maximum(1.0, tot)[:, None]
+    return amb * 0.17
+
+
 def mix(tl, build):
     D = tl["duration"]
     n = int(D * SR)
@@ -355,45 +459,87 @@ def mix(tl, build):
     vo = vo * (0.12 / (vo_rms + 1e-9))                                    # track 1: VO at ~-18 dBFS RMS
     speech = np.repeat(act.astype(np.float32), 480)
     speech = np.concatenate([speech, np.zeros(max(0, n - len(speech)), np.float32)])[:n]
+
     genre = tl["project"].get("genre", "suspense_thriller")
-    bgm = MU.music_bed(genre, D, seed=4)[:n] * 0.34                       # track 2: BGM (RMS ~0.085 un-ducked)
+    lines = tl.get("lines") or []
+    td = tl.get("drop_time")
+    dead_s = getattr(SP, "DEAD_SILENCE", 0.35)
+    # Track 2: BGM + accelerating pulse bed (0:06-0:26 suspense escalation into the drop)
+    bgm_base = MU.music_bed(genre, D, seed=4)[:n] * 0.26
+    if genre == "suspense_thriller":
+        t_build0 = float(lines[1]["t0"]) if len(lines) > 1 else 6.0
+        t_build1 = float(td - dead_s) if td else 26.0
+        if t_build1 <= t_build0 + 1.0:
+            t_build1 = min(D, t_build0 + 12.0)
+        pulse = MU.pulse_bed(D, t0=t_build0, t1=t_build1, t_end=t_build1, seed=5)[:n] * 0.34
+        bgm = bgm_base + pulse
+    else:
+        bgm = bgm_base
     duck_db = np.where(speech > 0.5, -13.0, -4.0)
     duck = _smooth_gain(10 ** (duck_db / 20.0))
-    bus = np.zeros((n, 2), np.float32)                                    # track 3: SFX / foley / whooshes
+
+    # Track 2b: 4-location ambience (city / room / callcenter / stage), lightly ducked
+    amb = _ambience_track(tl, D, n)
+    amb_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -7.0, -2.0) / 20.0))
+
+    # Track 3: punchy SFX + tonal/long SFX (gently ducked under voice)
+    bus = np.zeros((n, 2), np.float32)
+    tonal_bus = np.zeros((n, 2), np.float32)
+    TONAL_SFX = ("resolve_chord", "siren_jp", "car_engine")
+    DROP_SFX = ("boom", "subdrop", "bass_drop", "riser")
     for k, e in enumerate(tl["events"]):
-        if e["kind"] in ("boom", "subdrop", "riser"):
+        kind = e["kind"]
+        if kind in DROP_SFX:
             continue
-        AU.place(bus, MU.sfx(e["kind"], seed=k), e["t"], 0.55 * e.get("gain", 0.6))
-    drop = np.zeros((n, 2), np.float32)                                   # track 4: the drop
+        clip = MU.sfx(kind, seed=k)
+        if kind in TONAL_SFX:
+            AU.place(tonal_bus, clip, e["t"], 0.45 * e.get("gain", 0.6))
+        else:
+            AU.place(bus, clip, e["t"], 0.58 * e.get("gain", 0.6))
+    tonal_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -5.0, 0.0) / 20.0))
+
+    # Track 4: the drop (0.35 s dead silence + deep sub-bass boom)
+    drop = np.zeros((n, 2), np.float32)
     g_bgm = np.ones(n, np.float32)
+    g_amb = np.ones(n, np.float32)
     g_sfx = np.ones(n, np.float32)
-    td = tl.get("drop_time")
+    h0 = h1 = 0
+    zero_master = False
     if td:
         for k, e in enumerate(tl["events"]):
-            if e["kind"] in ("boom", "subdrop", "riser"):
-                AU.place(drop, MU.sfx(e["kind"], seed=k), e["t"], 0.8 * e.get("gain", 0.6))
-        h0, h1 = int((td - 0.3) * SR), int(td * SR)                       # the 0.3 s hole before the boom
-        r = int(0.008 * SR)
-        for g in (g_bgm, g_sfx):
-            g[h0 - r:h0] = np.linspace(1, 0, r)
+            if e["kind"] in DROP_SFX:
+                AU.place(drop, MU.sfx(e["kind"], seed=k), e["t"], 0.82 * e.get("gain", 0.6))
+        h0 = max(0, int((td - dead_s) * SR))
+        h1 = min(n, int(td * SR))
+        r = min(h0, int(0.008 * SR))
+        for g in (g_bgm, g_amb, g_sfx):
+            if r > 0:
+                g[h0 - r:h0] = np.linspace(1, 0, r)
             g[h0:h1] = 0.0
-        back = g_bgm[h1:h1 + int(1.5 * SR)]                               # BGM swells back in after the boom
-        g_bgm[h1:h1 + len(back)] = np.linspace(0, 1, len(back)) ** 2
+        for g in (g_bgm, g_amb):
+            back = g[h1:h1 + int(1.5 * SR)]
+            if len(back):
+                g[h1:h1 + len(back)] = np.linspace(0, 1, len(back)) ** 2
         drop[h0:h1] = 0.0
-    out = vo[:, None] + bgm * (duck * g_bgm)[:, None] + bus * g_sfx[:, None] + drop
-    if td:
-        out[h0:h1] = 0.0                                                  # silence, whatever the voice does
+        zero_master = (not tl.get("own_voice")) or (speech[h0:h1].mean() < 0.15)
+    out = (vo[:, None]
+           + bgm * (duck * g_bgm)[:, None]
+           + amb * (amb_duck * g_amb)[:, None]
+           + (bus + tonal_bus * tonal_duck[:, None]) * g_sfx[:, None]
+           + drop)
+    if td and zero_master and h1 > h0:
+        out[h0:h1] = 0.0                                                  # total 0.35 s dead silence before the boom
     out = out / max(1.0, np.abs(out).max() / 0.95)
     raw = os.path.join(build, "mix_raw.wav")
     wavfile.write(raw, SR, (out * 32767).astype(np.int16))
     final = os.path.join(build, "mix.wav")
     L, TP = MU.master(raw, final, target=-14.0, tp=-1.0)
-    if td:                                                                # mastering must not refill the hole
+    if td and zero_master and h1 > h0:                                    # mastering must not refill the dead-silence hole
         sr, m = wavfile.read(final)
-        m[int((td - 0.3) * SR):int(td * SR)] = 0
+        m[h0:h1] = 0
         wavfile.write(final, sr, m)
-    print("mix: %.1f LUFS, %.1f dBTP  (VO | ducked %s BGM | %d SFX | drop at %s)"
-          % (L, TP, genre, len(tl["events"]), ("%.2f s" % td) if td else "-"))
+    print("mix: %.1f LUFS, %.1f dBTP  (VO | ducked %s BGM+pulse | 4-loc amb | %d SFX | %.2fs silence+drop at %s)"
+          % (L, TP, genre, len(tl["events"]), dead_s, ("%.2f s" % td) if td else "-"))
     return final
 
 
@@ -499,6 +645,11 @@ def selftest(a):
         print("edge-tts: ok")
     except ImportError:
         print("edge-tts: missing (pip install edge-tts) -- only needed without your own voiceover")
+    try:
+        import faster_whisper  # noqa: F401
+        print("faster-whisper: ok")
+    except ImportError:
+        print("faster-whisper: missing (optional; improves custom voiceover alignment)")
     print("SELFTEST", "OK" if ok else "FAILED")
     return ok
 

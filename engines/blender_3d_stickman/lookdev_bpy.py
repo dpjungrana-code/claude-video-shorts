@@ -26,9 +26,9 @@ import os
 import bpy
 
 # band thresholds on the lit luminance and the colour each band multiplies the albedo by
-BANDS = ((0.0, (0.60, 0.58, 0.74)),       # shadow: cool violet tint
-         (0.40, (0.84, 0.82, 0.90)),      # mid
-         (0.78, (1.0, 1.0, 1.0)))         # light
+BANDS = ((0.0, (0.44, 0.45, 0.62)),       # shadow: moody night cool indigo tint
+         (0.38, (0.78, 0.78, 0.88)),      # mid
+         (0.76, (1.0, 1.0, 1.0)))         # light
 
 
 # ====================================================================== colour
@@ -368,6 +368,24 @@ def emission_material(name, hex_color, strength=1.0):
     return mat
 
 
+def image_emission_material(name, img, strength=1.8):
+    """Flat glowing image texture (phone UI, neon signs, monitors, warning cards)."""
+    mat = new_material(name)
+    N, L = mat.node_tree.nodes, mat.node_tree.links
+    out = N.new("ShaderNodeOutputMaterial")
+    uv = N.new("ShaderNodeUVMap")
+    tex = N.new("ShaderNodeTexImage", image=img, interpolation="Linear", extension="CLIP")
+    emi = N.new("ShaderNodeEmission")
+    emi.inputs["Strength"].default_value = strength
+    L.new(uv.outputs["UV"], tex.inputs["Vector"])
+    L.new(tex.outputs["Color"], emi.inputs["Color"])
+    L.new(emi.outputs["Emission"], out.inputs["Surface"])
+    mat.diffuse_color = (0.1, 0.1, 0.1, 1.0)
+    if CYCLES["on"]:
+        _set(mat.cycles, "emission_sampling", "NONE")
+    return mat
+
+
 _TOON_CACHE = {}
 
 
@@ -382,7 +400,7 @@ def toon(hex_color):
 
 
 # ====================================================================== sky + lights
-def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambient=0.55):
+def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambient=0.55, stars=None):
     """World shader 'sky dome': vertical gradient by view direction (no geometry: nothing to z-fight, nothing for
     Line Art to outline).  `ambient` scales how much it lights the scene (fills the toon shadow band)."""
     world = scene.world or bpy.data.worlds.new("World")
@@ -414,8 +432,29 @@ def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambi
     L.new(tc.outputs["Generated"], sep.inputs["Vector"])
     L.new(sep.outputs["Z"], mapr.inputs["Value"])
     L.new(mapr.outputs["Result"], ramp.inputs["Fac"])
-    L.new(ramp.outputs["Color"], bg_cam.inputs["Color"])
-    L.new(ramp.outputs["Color"], bg_amb.inputs["Color"])
+    sky_col = ramp.outputs["Color"]
+    use_stars = bool(stars) if stars is not None else (ambient <= 0.35)
+    if use_stars:
+        vor = N.new("ShaderNodeTexVoronoi")
+        vor.inputs["Scale"].default_value = 135.0
+        st_lt = N.new("ShaderNodeMath", operation="LESS_THAN")
+        st_lt.inputs[1].default_value = 0.035
+        hi_gt = N.new("ShaderNodeMath", operation="GREATER_THAN")
+        hi_gt.inputs[1].default_value = 0.14
+        st_m = N.new("ShaderNodeMath", operation="MULTIPLY")
+        st_mix = N.new("ShaderNodeMix", data_type="RGBA", blend_type="ADD")
+        L.new(tc.outputs["Generated"], vor.inputs["Vector"])
+        L.new(vor.outputs["Distance"], st_lt.inputs[0])
+        L.new(sep.outputs["Z"], hi_gt.inputs[0])
+        L.new(st_lt.outputs["Value"], st_m.inputs[0])
+        L.new(hi_gt.outputs["Value"], st_m.inputs[1])
+        L.new(st_m.outputs["Value"], sock(st_mix.inputs, "Factor", "VALUE"))
+        L.new(sky_col, sock(st_mix.inputs, "A", "RGBA"))
+        sock(st_mix.inputs, "B", "RGBA").default_value = (0.90, 0.94, 1.0, 1.0)
+        L.new(sock(st_mix.outputs, "Result", "RGBA"), bg_cam.inputs["Color"])
+    else:
+        L.new(sky_col, bg_cam.inputs["Color"])
+    L.new(sky_col, bg_amb.inputs["Color"])
     L.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
     L.new(bg_amb.outputs["Background"], mix.inputs[1])
     L.new(bg_cam.outputs["Background"], mix.inputs[2])
@@ -451,16 +490,29 @@ def _light(scene, name, kind, energy, hex_color, loc, rot_deg=(0, 0, 0), size=No
     return obj
 
 
-def key_lights(scene, key_energy=2.6, mood="night"):
-    """Sun key (soft shadows) + warm practical lamp + cool rim.  Energies are tuned to the BANDS thresholds."""
-    key = _light(scene, "Key_Sun", "SUN", key_energy, "#FFF4E6", (3, -4, 6), (52, 0, 38), size=7.0)
-    warm = _light(scene, "Practical_Warm", "POINT", 60.0 if mood == "night" else 25.0, "#FFC58A", (-1.6, 1.9, 1.9), size=0.4)
-    rim = _light(scene, "Rim_Cool", "SPOT", 120.0, "#AFC8FF", (1.8, 2.4, 2.4), (-55, 0, 145), size=0.3)
-    _set(rim.data, "spot_size", math.radians(70))
-    _set(rim.data, "spot_blend", 0.6)
-    CYCLES["sun"] = key_energy
+def key_lights(scene, key_energy=None, mood="night"):
+    """Sun key (soft shadows) + warm practical lamp + cool rim (moody 11 PM pool lighting for night)."""
+    if mood == "night":
+        ke = 1.25 if key_energy is None else key_energy
+        key = _light(scene, "Key_Sun", "SUN", ke, "#98B8FF", (3, -4, 6), (52, 0, 38), size=7.0)
+        warm = _light(scene, "Practical_Warm", "POINT", 130.0, "#FFB366", (-1.82, 2.02, 1.18), size=0.25)
+        rim = _light(scene, "Rim_Cool", "SPOT", 95.0, "#6E9CFF", (-0.6, -1.55, 1.55), (-72, 0, 180), size=0.35)
+        _set(rim.data, "spot_size", math.radians(82))
+        _set(rim.data, "spot_blend", 0.65)
+        hall = _light(scene, "Hallway_Fill", "POINT", 65.0, "#FFDDB8", (1.5, 2.25, 2.15), size=0.4)
+        _set(hall.data, "use_shadow", False)
+        extra = (warm, rim, hall)
+    else:
+        ke = 2.6 if key_energy is None else key_energy
+        key = _light(scene, "Key_Sun", "SUN", ke, "#FFF4E6", (3, -4, 6), (52, 0, 38), size=7.0)
+        warm = _light(scene, "Practical_Warm", "POINT", 25.0, "#FFC58A", (-1.6, 1.9, 1.9), size=0.4)
+        rim = _light(scene, "Rim_Cool", "SPOT", 120.0, "#AFC8FF", (1.8, 2.4, 2.4), (-55, 0, 145), size=0.3)
+        _set(rim.data, "spot_size", math.radians(70))
+        _set(rim.data, "spot_blend", 0.6)
+        extra = (warm, rim)
+    CYCLES["sun"] = ke
     if CYCLES["on"]:                                # Cycles toon bands are calibrated to the key sun only
-        for o in (warm, rim):
+        for o in extra:
             _set(o, "visible_diffuse", False)
     return key, warm, rim
 

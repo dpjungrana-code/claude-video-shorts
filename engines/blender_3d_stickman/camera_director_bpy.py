@@ -38,6 +38,10 @@ GRID = (8, 14)             # foreground probe rays (columns, rows)
 FLOOR_Z, CEIL_Z = 0.03, 2.62   # foreground probe: hits on the floor / rug / ceiling planes are not obstructions
 SAMPLES = 7                # frames checked per shot
 WINDOW_MOVES = ("drone_fly_in", "window_push_in")
+STREET_MOVES = ("street_wide", "street_patrol")
+SCAMMER_MOVES = ("scammer_cutaway", "scammer_ots")
+HERO_MOVES = ("hero_call", "hero_atm", "hero_dial")
+SPECIAL_MOVES = STREET_MOVES + SCAMMER_MOVES + HERO_MOVES
 
 
 class Room:
@@ -225,8 +229,9 @@ class Occluders:
 
 # ====================================================================== director
 class Director:
-    def __init__(self, scene, room, fps, chars, props=None, anchors=None, occluders=None, log=print):
+    def __init__(self, scene, room, fps, chars, props=None, anchors=None, occluders=None, rooms=None, log=print):
         self.scene, self.room, self.fps = scene, room, fps
+        self.rooms = dict(rooms or {"room": room})
         self.chars, self.props, self.anchors = chars, props or {}, anchors or {}
         self.occ = occluders
         self.log = log
@@ -279,17 +284,33 @@ class Director:
     # ------------------------------------------------------------------ bake
     def bake(self, shots, nframes):
         prev_q = None
-        for sh in shots:
+        for idx, sh in enumerate(shots):
             f0, f1 = sh["f0"], min(sh["f1"], nframes + 1)
             n = max(1, f1 - f0)
             cand = self.solve(sh, f0, f1)
+            loc_cur = sh.get("loc", "room")
+            loc_prev = shots[idx - 1].get("loc", "room") if idx > 0 else loc_cur
+            loc_next = shots[idx + 1].get("loc", "room") if idx + 1 < len(shots) else loc_cur
+            whip_in = len(shots) > 1 and n >= 8 and loc_prev != loc_cur
+            whip_out = len(shots) > 1 and n >= 8 and loc_next != loc_cur
             for f in range(f0, f1):
                 u = (f - f0) / n
                 pos, tgt, roll, lens = self.evaluate(cand, sh, f, u)
                 if not cand.get("ok"):
                     pos = self.safe(pos, cand["move"], f)
                 pos = pos + self.drift(f, 0.006 if lens < 60 else 0.0025)
-                q = (tgt - pos).normalized().to_track_quat("-Z", "Y")
+                fwd = (tgt - pos).normalized()
+                # Smooth whip-pan transition across location switches (never on 1-frame QA shots)
+                whip_yaw = 0.0
+                if whip_in and f - f0 < 3:
+                    t = 1.0 - (f - f0) / 3.0
+                    whip_yaw = math.radians(-28.0) * (t * t)
+                elif whip_out and f1 - 1 - f < 3:
+                    t = 1.0 - (f1 - 1 - f) / 3.0
+                    whip_yaw = math.radians(38.0) * (t * t)
+                if whip_yaw:
+                    fwd = rot_z(fwd, whip_yaw)
+                q = fwd.to_track_quat("-Z", "Y")
                 if roll:
                     q = q @ Quaternion((0, 0, 1), roll)
                 if prev_q is not None and prev_q.dot(q) < 0:
@@ -318,6 +339,8 @@ class Director:
 
     def safe(self, p, move, f):
         """Last-resort guard for a shot no candidate could clear: room box minus margin + personal space."""
+        if move in SPECIAL_MOVES:
+            return p
         if move in WINDOW_MOVES and self.room.outside_window(p):
             return p
         r = 0.30 if move in ("ecu_hand", "ots") else 0.42
@@ -346,6 +369,22 @@ class Director:
     def candidates(self, sh):
         move = sh["move"]
         out = []
+        if move in HERO_MOVES:
+            out.append(dict(move=move, yaw=0.0, k=1.0, dz=0.0, cost=0.0))
+            return out
+        if move in STREET_MOVES:
+            for yd in (0, 12, -12, 24, -24):
+                out.append(dict(move=move, yaw=math.radians(yd), k=1.0, dz=0.0, cost=abs(yd) / 12.0))
+            out.extend(self._transforms("street_wide" if move == "street_patrol" else "street_patrol", 6.0, sh))
+            return out
+        if move in SCAMMER_MOVES:
+            for yd in (0, 15, -15, 30, -30):
+                for k in (1.0, 0.85):
+                    out.append(dict(move=move, yaw=math.radians(yd), k=k, dz=0.0,
+                                    cost=abs(yd) / 15.0 + (1.0 - k) * 4.0))
+            fb = "scammer_ots" if move == "scammer_cutaway" else "scammer_cutaway"
+            out.append(dict(move=fb, yaw=0.0, k=1.0, dz=0.0, cost=5.0))
+            return out
         if move in WINDOW_MOVES and self.room.window and self.room.window.get("panes"):
             panes = list(range(len(self.room.window["panes"])))
             pref = int(sh.get("pane", (sh.get("line", 0) + (1 if move == "window_push_in" else 0)) % len(panes)))
@@ -431,8 +470,10 @@ class Director:
         S = sh["subject"]
         pts = []
 
-        def head(name, ess=True):
-            if name not in self.chars or not self.in_room(name, f):
+        def head(name, ess=True, check_room=True):
+            if name not in self.chars:
+                return
+            if check_room and not self.in_room(name, f):
                 return
             hc = self.point(name, "head", f)
             R = self.chars[name].j["R"] if hasattr(self.chars[name], "j") else 0.26
@@ -442,10 +483,21 @@ class Director:
                         (hc + sd * (0.7 * R), name, ess), (hc - sd * (0.7 * R), name, ess),
                         (hc + Vector((0, 0, 0.75 * R)), name, False)])
 
-        def body(name):
-            if name in self.chars and self.in_room(name, f):
+        def body(name, check_room=True):
+            if name in self.chars and (not check_room or self.in_room(name, f)):
                 pts.append((self.point(name, "chest", f), name, False))
 
+        if move in HERO_MOVES:
+            anchor_key = {"hero_call": "hero_call", "hero_atm": "hero_atm", "hero_dial": "hero_dial"}[move]
+            return [(self.point(anchor_key, "head", f), None, True)]
+        if move in STREET_MOVES:
+            return [(self.point("patrol_car", "head", f), None, True),
+                    (self.point("street_center", "head", f), None, False)]
+        if move in SCAMMER_MOVES:
+            if "scammer" in self.chars:
+                head("scammer", check_room=False)
+                body("scammer", check_room=False)
+            return pts or [(self.point("scammer_desk", "head", f), None, True)]
         if move == "ecu_hand":
             side = sh.get("hand", "R")
             if S in self.chars:
@@ -458,16 +510,22 @@ class Director:
             if self.counter_name(sh):
                 head(S)
                 body(S)
-                return pts
+                return pts or [(self.point("door", "head", f), None, True)]
             return [(tgt, None, True)]
         if move == "establish":
             for name in self._cast_in(sh, f):
                 head(name)
                 body(name)
-            return pts
+            return pts or [(self.point("door", "head", f), None, True)]
         head(S)
-        if move not in ("ecu_eyes", "mcu", "crash_zoom"):
+        if move not in ("ecu_eyes", "eye_push", "mcu", "crash_zoom"):
             body(S)
+        if not pts:
+            c = self.counter_name(sh)
+            if c and self.in_room(c, f):
+                head(c)
+            else:
+                pts.append((self.point("door", "head", f), None, True))
         return pts
 
     def in_room(self, name, f):
@@ -490,9 +548,20 @@ class Director:
         move = cand["move"]
         pos, tgt, roll, lens = self.evaluate(cand, sh, f, u)
         room = self.room
-        outside = move in WINDOW_MOVES and room.outside_window(pos)
+        outside = (move in WINDOW_MOVES and room.outside_window(pos)) or (move in STREET_MOVES)
+        in_cc = move in SCAMMER_MOVES
+        in_hero = move in HERO_MOVES
         # 1. clearance
-        if outside:
+        if in_hero:
+            pass
+        elif in_cc:
+            cc_room = self.rooms.get("callcenter")
+            if cc_room is not None and not cc_room.inside(pos, 0.20):
+                return False, 5.0, "outside callcenter margin"
+            dc = occ.nearest(pos, "callcenter", 0.18)
+            if dc is not None:
+                return False, 3.0 + (0.18 - dc) * 10, "%.2f m from callcenter geometry" % dc
+        elif outside:
             dw = occ.nearest(pos, "shell", WALL_CLEAR)
             de = occ.nearest(pos, "exterior", EXT_CLEAR)
             if dw is not None:
@@ -508,7 +577,7 @@ class Director:
             df = occ.nearest(pos, "furniture", FURN_CLEAR)
             if df is not None:
                 return False, 3.0 + (FURN_CLEAR - df) * 10, "%.2f m from furniture" % df
-            r = 0.26 if move in ("ecu_hand", "ots", "ecu_eyes") else 0.36
+            r = 0.26 if move in ("ecu_hand", "ots", "ecu_eyes", "eye_push") else 0.36
             for ch in self.chars.values():
                 if ch.name not in {n for n, _ in occ.proxies(f)}:
                     continue
@@ -528,11 +597,21 @@ class Director:
             c, s = math.cos(roll), math.sin(roll)
             right, up = right * c + up * s, up * c - right * s
         tw, th = self.tan_half(lens)
-        groups = ("shell", "furniture", "exterior") if outside or move == "drone_fly_in" else ("shell", "furniture")
+        if in_hero:
+            groups = ()
+        elif in_cc:
+            groups = ("callcenter",)
+        elif outside or move == "drone_fly_in":
+            groups = ("shell", "furniture", "exterior")
+        else:
+            groups = ("shell", "furniture")
+        req_pts = self.needs(move, dict(sh, **cand.get("over", {})), f, u, pos, tgt)
+        if not req_pts:
+            return False, 5.0, "no visible target points"
         # 2. line of sight + 4. framing
         blocked, offf = 0, 0
         why = None
-        for p, owner, ess in self.needs(move, dict(sh, **cand.get("over", {})), f, u, pos, tgt):
+        for p, owner, ess in req_pts:
             v = p - pos
             dist = v.length
             if dist < 1e-3:
@@ -543,7 +622,7 @@ class Director:
                 if ess:
                     offf += 1
                 continue
-            hs = occ.static_hit(pos, d, max(0.0, dist - 0.06), groups)
+            hs = occ.static_hit(pos, d, max(0.0, dist - 0.06), groups) if groups else None
             hc, who = occ.char_hit(pos, d, max(0.0, dist - 0.05), f, skip=(owner,) if owner else ())
             if hs is not None or hc is not None:
                 blocked += 2 if ess else 1
@@ -554,12 +633,12 @@ class Director:
             return False, 2.0 * blocked + 1.5 * offf, why or "subject out of frame"
         why = None
         # 3. foreground grid
-        if not outside:
+        if not outside and not in_hero and groups:
             nx, ny = GRID
             fg_s, fg_c, fg_sh = 0, 0, 0
-            subj = set(n for p, n, e in self.needs(move, dict(sh, **cand.get("over", {})), f, u, pos, tgt) if n)
+            subj = set(n for p, n, e in req_pts if n)
             shoulder = (self.counter_name(sh) or sh["subject"]) if move == "ots" else None
-            near = dsub - 0.30                       # anything between the camera and the subject
+            near = dsub - 0.30
             for i in range(nx):
                 a = (2.0 * (i + 0.5) / nx - 1.0) * tw
                 for j in range(ny):
@@ -721,15 +800,85 @@ def mv_crash_zoom(d, sh, f, u):
 def mv_orbit(d, sh, f, u):
     C = d.point(sh["subject"], "chest", f)
     fr = d.front(sh["subject"], f)
-    r = min(1.45, d.room.max_radius(C))
+    r = min(1.42, d.room.max_radius(C))
     phi = math.atan2(fr.y, fr.x)
+    s = _e(u)
     if r >= 0.85:
-        th = phi + 2 * math.pi * _e(u) * (1 if sh.get("var", 0.0) >= 0 else -1)
+        th = phi + 2 * math.pi * s * (1 if sh.get("var", 0.0) >= 0 else -1)
+        dz = 0.34 + 0.06 * math.sin(2 * math.pi * s)
+        lens = 28.0 + 6.0 * s
     else:                                                      # tight spot: half orbit in front instead
         r = max(0.85, r)
-        th = phi - math.pi / 2 + math.pi * _e(u)
-    pos = C + Vector((math.cos(th), math.sin(th), 0.0)) * r + Vector((0, 0, 0.38))
-    return pos, C + Vector((0, 0, 0.28)), 0.0, 28.0
+        th = phi - math.pi / 2 + math.pi * s
+        dz = 0.38
+        lens = 28.0
+    pos = C + Vector((math.cos(th), math.sin(th), 0.0)) * r + Vector((0, 0, dz))
+    return pos, C + Vector((0, 0, 0.28)), 0.0, lens
+
+
+def mv_eye_push(d, sh, f, u):
+    """Dramatic push-in locked onto widening eyes (1.42 m -> 1.04 m, 50 mm -> 82 mm)."""
+    E = d.point(sh["subject"], "eyes", f)
+    fr = d.front(sh["subject"], f)
+    s = _e(u)
+    pos = E + _orbit_dir(fr, 0.10 * sh.get("var", 0.0)) * (1.42 - 0.38 * s)
+    return pos, E, 0.0, 50.0 + 32.0 * s
+
+
+def mv_street_wide(d, sh, f, u):
+    """Elevated wide 3/4 Fukuoka night street shot: patrol car, 止まれ crosswalk, neon signs, 4-story apartment."""
+    s = _e(u)
+    pos = Vector((-5.5 + 1.3 * s, -10.8 + 0.6 * s, 3.3 - 0.3 * s))
+    tgt = Vector((1.2, -4.8, 1.5))
+    return pos, tgt, 0.0, 24.0 + 2.0 * s
+
+
+def mv_street_patrol(d, sh, f, u):
+    """Low dramatic 3/4 push-in on the Japanese patrol car (パトカー) and flashing red lightbar."""
+    s = _e(u)
+    pos = Vector((-0.8 + 1.0 * s, -8.4 + 0.8 * s, 1.15 - 0.05 * s))
+    tgt = d.point("patrol_car", "head", f) + Vector((0, 0, 0.10))
+    return pos, tgt, 0.0, 30.0 + 6.0 * s
+
+
+def mv_scammer_cutaway(d, sh, f, u):
+    """Dark Scammer Call-Center Cutaway: pitch-black silhouette villain on phone between glowing monitors."""
+    s = _e(u)
+    tgt = d.point("scammer", "head", f) - Vector((0, 0, 0.08))
+    pos = Vector((30.0 + 0.18 * (s - 0.5), 1.38 - 0.22 * s, 1.36))
+    return pos, tgt, 0.0, 34.0 + 6.0 * s
+
+
+def mv_scammer_ots(d, sh, f, u):
+    """Over the scammer's shoulder onto the two glowing target/call-center monitors."""
+    s = _e(u)
+    pos = Vector((29.25 + 0.12 * s, -0.85, 1.48))
+    tgt = Vector((30.1, 0.55, 1.05))
+    return pos, tgt, 0.0, 28.0 + 4.0 * s
+
+
+def mv_hero_call(d, sh, f, u):
+    """Hero ECU: glowing 3D smartphone showing 'INCOMING CALL: 警察?'."""
+    s = _e(u)
+    tgt = d.point("hero_call", "head", f)
+    pos = tgt + Vector((0.0, -0.64 + 0.08 * s, 0.0))
+    return pos, tgt, 0.0, 52.0
+
+
+def mv_hero_atm(d, sh, f, u):
+    """Hero ECU: floating 3D ATM card + red warning 'खाता फ्रिज!'."""
+    s = _e(u)
+    tgt = d.point("hero_atm", "head", f)
+    pos = tgt + Vector((0.14 * (s - 0.5), -0.92 + 0.12 * s, 0.03))
+    return pos, tgt, 0.0, 44.0
+
+
+def mv_hero_dial(d, sh, f, u):
+    """Hero ECU: articulated black fingers dialing 1-1-0 on the glowing smartphone keypad."""
+    s = _e(u)
+    tgt = d.point("hero_dial", "head", f)
+    pos = tgt + Vector((0.06 * (s - 0.5), -0.66 + 0.08 * s, 0.0))
+    return pos, tgt, 0.0, 50.0
 
 
 def mv_tracking(d, sh, f, u):
@@ -787,12 +936,17 @@ def mv_drone(d, sh, f, u):
 MOVES = {"drone_fly_in": mv_drone, "window_push_in": mv_window_push, "orbit_360": mv_orbit, "ots": mv_ots,
          "ecu_hand": mv_ecu_hand, "ecu_eyes": mv_ecu_eyes, "mcu": mv_mcu, "dutch_tilt": mv_dutch,
          "low_angle": mv_low, "high_angle": mv_high, "crash_zoom": mv_crash_zoom, "medium": mv_medium,
-         "wide": mv_wide, "establish": mv_establish, "tracking": mv_tracking}
+         "wide": mv_wide, "establish": mv_establish, "tracking": mv_tracking,
+         "street_wide": mv_street_wide, "street_patrol": mv_street_patrol,
+         "scammer_cutaway": mv_scammer_cutaway, "scammer_ots": mv_scammer_ots,
+         "hero_call": mv_hero_call, "hero_atm": mv_hero_atm, "hero_dial": mv_hero_dial,
+         "eye_push": mv_eye_push}
 
 # when no rotation / pull-in of the planned move is clear, try these (in order)
 FALLBACK = {"_": ("medium", "high_angle", "wide"),
-            "ecu_hand": ("mcu", "medium"), "ecu_eyes": ("mcu", "medium"), "mcu": ("medium", "high_angle"),
-            "ots": ("medium", "establish"), "wide": ("establish", "medium", "high_angle"),
-            "establish": ("wide", "high_angle"), "orbit_360": ("high_angle", "medium"),
+            "ecu_hand": ("mcu", "medium"), "ecu_eyes": ("mcu", "medium"), "eye_push": ("ecu_eyes", "mcu", "medium"),
+            "mcu": ("medium", "high_angle"), "ots": ("medium", "establish"),
+            "wide": ("establish", "medium", "high_angle"), "establish": ("wide", "high_angle"),
+            "orbit_360": ("high_angle", "medium"),
             "drone_fly_in": ("window_push_in", "wide"), "window_push_in": ("medium", "wide"),
             "medium": ("mcu", "high_angle", "wide")}
