@@ -1,6 +1,7 @@
 """Look development for the @Dp Jung 3D stickman studio (Blender 4.2 LTS; guarded for 4.1 / 4.3+).
 
-  setup_render(scene, w, h, fps, mode)     Eevee (Next) settings, Standard view transform, PNG output
+  setup_render(scene, w, h, fps, mode,     Eevee (Next) settings (or the Cycles GPU fallback), Standard view
+               engine, samples)            transform, PNG output
   toon_material(name, hex)                 3-band toon (see below) -> material
   toon_albedo_socket(mat)                  the socket a custom albedo (e.g. the face composite) links into
   emission_material(name, hex, strength)   flat glowing colour (city windows, lamp bulbs, screens)
@@ -12,6 +13,12 @@
 Toon shading: Blender's "Toon BSDF" node is Cycles-only (Eevee renders it as plain diffuse), so the 3-band look is
 built the Eevee way:  Diffuse BSDF -> Shader to RGB -> luminance -> Color Ramp (CONSTANT, 3 stops: tinted shadow /
 mid / light) -> x albedo -> Emission.  Cast shadows are included (Shader to RGB sees them), so they band too.
+
+Cycles fallback (only when engine="cycles", i.e. no OpenGL GPU for Eevee): Shader to RGB does not exist in Cycles, so
+each toon material gets a second, Cycles-only output: albedo x shadow band as emission + two Toon BSDFs (hard edge)
+that add the mid and light bands where the key sun reaches the surface (cast shadows included).  Their strength is
+calibrated against the sun with a tiny test render, so the bands land on the same colours.  The Eevee node tree is
+not touched.
 """
 import math
 import os
@@ -81,6 +88,10 @@ def new_material(name):
 
 
 # ====================================================================== render settings
+CYCLES = {"on": False, "unit": None, "sun": 2.6, "device": None}
+CYCLES_BAND_DEG = (72.0, 40.0)      # key-sun angle where the mid / light band starts (matches the Eevee thresholds)
+
+
 def pick_engine(scene):
     for eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):
         try:
@@ -91,8 +102,13 @@ def pick_engine(scene):
     raise RuntimeError("no Eevee engine in this Blender build")
 
 
-def setup_render(scene, width, height, fps, mode="FULL"):
-    eng = pick_engine(scene)
+def setup_render(scene, width, height, fps, mode="FULL", engine=None, samples=None):
+    """engine: "eevee" (default; $STUDIO_ENGINE) or "cycles" (GPU fallback).  samples: render samples override."""
+    engine = (engine or os.environ.get("STUDIO_ENGINE") or "eevee").lower()
+    if engine == "cycles":
+        eng = setup_cycles(scene, samples or (8 if mode == "QA" else 12))
+    else:
+        eng = pick_engine(scene)
     r = scene.render
     r.resolution_x, r.resolution_y = width, height
     r.resolution_percentage = 50 if mode == "QA" else 100
@@ -105,7 +121,7 @@ def setup_render(scene, width, height, fps, mode="FULL"):
     r.use_overwrite = mode == "QA"            # FULL: resume after a disconnect (existing frames are kept)
     r.use_placeholder = mode != "QA"
     ee = scene.eevee
-    samples = 8 if mode == "QA" else 24
+    samples = samples or (8 if mode == "QA" else 24)
     _set(ee, "taa_render_samples", samples)
     _set(ee, "use_shadows", True)             # 4.2 (Eevee Next)
     _set(ee, "shadow_ray_count", 2)           # soft shadow quality (4.2)
@@ -123,6 +139,117 @@ def setup_render(scene, width, height, fps, mode="FULL"):
     vs.exposure, vs.gamma = 0.0, 1.0
     scene.display_settings.display_device = "sRGB"
     return eng
+
+
+def cycles_gpu():
+    """Enable the GPU for Cycles: OptiX, else CUDA.  -> (device type, device name)."""
+    prefs = bpy.context.preferences.addons["cycles"].preferences
+    for typ in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = typ
+        except (TypeError, ValueError):
+            continue
+        try:
+            prefs.refresh_devices()
+        except AttributeError:
+            prefs.get_devices()
+        gpus = [d for d in prefs.devices if d.type == typ]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == typ
+            return typ, gpus[0].name
+    return "CPU", "CPU"
+
+
+def setup_cycles(scene, samples):
+    typ, name = cycles_gpu()
+    scene.render.engine = "CYCLES"
+    c = scene.cycles
+    c.device = "GPU" if typ != "CPU" else "CPU"
+    c.samples = int(samples)
+    _set(c, "use_adaptive_sampling", False)
+    for k in ("max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces", "volume_bounces"):
+        _set(c, k, 0)                         # toon: direct light only (the shadow band is the ambient)
+    _set(c, "transparent_max_bounces", 4)
+    _set(c, "caustics_reflective", False)
+    _set(c, "caustics_refractive", False)
+    c.use_denoising = True
+    if not _set(c, "denoiser", "OPTIX" if typ == "OPTIX" else "OPENIMAGEDENOISE"):
+        _set(c, "denoiser", "OPENIMAGEDENOISE")
+    _set(c, "denoising_input_passes", "RGB_ALBEDO")
+    _set(c, "denoising_use_gpu", True)
+    _set(scene.render, "use_persistent_data", True)
+    CYCLES.update(on=True, device="%s %s" % (typ, name))
+    CYCLES["unit"] = _calibrate_toon(c.device)
+    print("[lookdev] Cycles %s, %d samples, toon unit %s" % (CYCLES["device"], c.samples, CYCLES["unit"]), flush=True)
+    return "CYCLES/%s (%s)" % (typ, name)
+
+
+def _toon_theory(size):
+    return 0.5 / (math.pi * (1.0 - math.cos(size * math.pi / 2)))
+
+
+def _calibrate_toon(device):
+    """Radiance of a white Toon BSDF (sizes of CYCLES_BAND_DEG) lit head-on by a sun of strength 1, measured with a
+    16 x 16 test render (falls back to the closed form of Cycles' toon BSDF)."""
+    import tempfile
+    sizes = [d / 90.0 for d in CYCLES_BAND_DEG]
+    out = []
+    for size in sizes:
+        val = None
+        sc = None
+        try:
+            sc = bpy.data.scenes.new("toon_calib")
+            sc.render.engine = "CYCLES"
+            sc.cycles.device = device
+            sc.cycles.samples = 16
+            _set(sc.cycles, "use_denoising", False)
+            for k in ("max_bounces", "diffuse_bounces"):
+                _set(sc.cycles, k, 0)
+            sc.render.resolution_x = sc.render.resolution_y = 16
+            sc.render.resolution_percentage = 100
+            sc.render.image_settings.file_format = "OPEN_EXR"
+            sc.view_settings.view_transform = "Standard"
+            me = bpy.data.meshes.new("calib_plane")
+            me.from_pydata([(-2, -2, 0), (2, -2, 0), (2, 2, 0), (-2, 2, 0)], [], [(0, 1, 2, 3)])
+            pl = bpy.data.objects.new("calib_plane", me)
+            sc.collection.objects.link(pl)
+            mat = new_material("calib_toon")
+            n = mat.node_tree.nodes
+            o = n.new("ShaderNodeOutputMaterial")
+            t = n.new("ShaderNodeBsdfToon")
+            t.component = "DIFFUSE"
+            t.inputs["Color"].default_value = (1, 1, 1, 1)
+            t.inputs["Size"].default_value = size
+            t.inputs["Smooth"].default_value = 0.0
+            mat.node_tree.links.new(t.outputs[0], o.inputs["Surface"])
+            me.materials.append(mat)
+            sun = bpy.data.objects.new("calib_sun", bpy.data.lights.new("calib_sun", "SUN"))
+            sun.data.energy, sun.data.angle = 1.0, math.radians(7.0)
+            sc.collection.objects.link(sun)
+            cam = bpy.data.objects.new("calib_cam", bpy.data.cameras.new("calib_cam"))
+            cam.data.type, cam.data.ortho_scale = "ORTHO", 1.0
+            cam.location = (0, 0, 3)
+            sc.collection.objects.link(cam)
+            sc.camera = cam
+            path = os.path.join(tempfile.gettempdir(), "toon_calib.exr")
+            sc.render.filepath = path
+            bpy.ops.render.render(write_still=True, scene=sc.name)
+            img = bpy.data.images.load(path)
+            px = list(img.pixels[:])
+            vals = [px[i] for i in range(0, len(px), 4)]
+            val = sorted(vals)[len(vals) // 2]
+            bpy.data.images.remove(img)
+        except Exception as e:                                         # noqa: BLE001
+            print("[lookdev] toon calibration render failed (%s): using the closed form" % e, flush=True)
+        finally:
+            if sc is not None:
+                bpy.data.scenes.remove(sc)
+        theory = _toon_theory(size)
+        if val is None or not (theory / 8 < val < theory * 8):
+            val = theory
+        out.append(val)
+    return tuple(out)
 
 
 # ====================================================================== toon
@@ -165,13 +292,66 @@ def toon_material(name, hex_color=None, rgb_lin=None, bands=BANDS):
     L.new(ramp.outputs["Color"], mul.inputs[1])
     L.new(mul.outputs["Vector"], emi.inputs["Color"])
     L.new(emi.outputs["Emission"], out.inputs["Surface"])
+    if CYCLES["on"]:
+        _cycles_toon_branch(mat, out, mul, alb, bands)
     mat.diffuse_color = tuple(alb) + (1.0,)          # viewport / workbench colour
     _set(mat, "use_backface_culling", False)
     return mat
 
 
 def toon_albedo_socket(mat):
-    return mat.node_tree.nodes["albedo_x_band"].inputs[0]
+    n = mat.node_tree.nodes.get("albedo_in")         # Cycles fallback: one albedo feeds both outputs
+    return n.inputs[0] if n is not None else mat.node_tree.nodes["albedo_x_band"].inputs[0]
+
+
+def _cycles_toon_branch(mat, out, mul, alb, bands):
+    """Cycles-only output: albedo x shadow band (emission) + Toon BSDFs adding the mid / light bands under the sun."""
+    N, L = mat.node_tree.nodes, mat.node_tree.links
+    out.target = "EEVEE"
+    a_in = N.new("ShaderNodeVectorMath")
+    a_in.name = a_in.label = "albedo_in"
+    a_in.operation = "ADD"
+    a_in.inputs[0].default_value = alb
+    a_in.inputs[1].default_value = (0.0, 0.0, 0.0)
+    a_in.location = (60, -260)
+    L.new(a_in.outputs["Vector"], mul.inputs[0])
+    sh, mid, li = (b[1] for b in bands[:3])
+    unit = CYCLES["unit"] or tuple(_toon_theory(d / 90.0) for d in CYCLES_BAND_DEG)
+    sun = max(1e-3, CYCLES["sun"])
+
+    def scaled(vec, name, y):
+        m = N.new("ShaderNodeVectorMath")
+        m.operation = "MULTIPLY"
+        m.name = m.label = name
+        m.location = (300, y)
+        L.new(a_in.outputs["Vector"], m.inputs[0])
+        m.inputs[1].default_value = vec
+        return m
+
+    base = scaled(tuple(sh), "cy_shadow", -260)
+    emi = N.new("ShaderNodeEmission")
+    emi.location = (520, -260)
+    L.new(base.outputs["Vector"], emi.inputs["Color"])
+    shader = emi.outputs["Emission"]
+    for k, (lo, hi) in enumerate(((sh, mid), (mid, li))):
+        g = 1.0 / (unit[k] * sun)
+        m = scaled(tuple((hi[i] - lo[i]) * g for i in range(3)), "cy_band%d" % k, -420 - 160 * k)
+        t = N.new("ShaderNodeBsdfToon")
+        t.component = "DIFFUSE"
+        t.inputs["Size"].default_value = CYCLES_BAND_DEG[k] / 90.0
+        t.inputs["Smooth"].default_value = 0.0
+        t.location = (520, -420 - 160 * k)
+        L.new(m.outputs["Vector"], t.inputs["Color"])
+        add = N.new("ShaderNodeAddShader")
+        add.location = (720, -300 - 160 * k)
+        L.new(shader, add.inputs[0])
+        L.new(t.outputs[0], add.inputs[1])
+        shader = add.outputs[0]
+    oc = N.new("ShaderNodeOutputMaterial")
+    oc.target = "CYCLES"
+    oc.location = (900, -300)
+    L.new(shader, oc.inputs["Surface"])
+    _set(mat.cycles, "emission_sampling", "NONE")      # flat colour, not a light source
 
 
 def emission_material(name, hex_color, strength=1.0):
@@ -183,6 +363,8 @@ def emission_material(name, hex_color, strength=1.0):
     emi.inputs["Strength"].default_value = strength
     L.new(emi.outputs["Emission"], out.inputs["Surface"])
     mat.diffuse_color = lin4(hex_color)
+    if CYCLES["on"]:
+        _set(mat.cycles, "emission_sampling", "NONE")  # glows like in Eevee, lights nothing
     return mat
 
 
@@ -238,6 +420,17 @@ def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambi
     L.new(bg_amb.outputs["Background"], mix.inputs[1])
     L.new(bg_cam.outputs["Background"], mix.inputs[2])
     L.new(mix.outputs["Shader"], out.inputs["Surface"])
+    if CYCLES["on"]:                                # Cycles: the sky is only seen, the shadow band is the ambient
+        out.target = "EEVEE"
+        black = N.new("ShaderNodeBackground")
+        black.inputs["Strength"].default_value = 0.0
+        mix_c = N.new("ShaderNodeMixShader")
+        out_c = N.new("ShaderNodeOutputWorld")
+        out_c.target = "CYCLES"
+        L.new(lp.outputs["Is Camera Ray"], mix_c.inputs["Fac"])
+        L.new(black.outputs["Background"], mix_c.inputs[1])
+        L.new(bg_cam.outputs["Background"], mix_c.inputs[2])
+        L.new(mix_c.outputs["Shader"], out_c.inputs["Surface"])
     return world
 
 
@@ -265,6 +458,10 @@ def key_lights(scene, key_energy=2.6, mood="night"):
     rim = _light(scene, "Rim_Cool", "SPOT", 120.0, "#AFC8FF", (1.8, 2.4, 2.4), (-55, 0, 145), size=0.3)
     _set(rim.data, "spot_size", math.radians(70))
     _set(rim.data, "spot_blend", 0.6)
+    CYCLES["sun"] = key_energy
+    if CYCLES["on"]:                                # Cycles toon bands are calibrated to the key sun only
+        for o in (warm, rim):
+            _set(o, "visible_diffuse", False)
     return key, warm, rim
 
 

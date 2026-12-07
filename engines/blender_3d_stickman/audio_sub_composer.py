@@ -417,9 +417,28 @@ def finish(a):
     name = a.name or tl["project"].get("name", "project")
     fps, N = tl["fps"], tl["frames"]
     frames = os.path.join(a.build, "frames")
-    have = len([f for f in os.listdir(frames) if f.startswith("f_") and f.endswith(".png")]) if os.path.isdir(frames) else 0
-    if have < N:
-        raise SystemExit("FRAMES: %d of %d rendered in %s -- run the render cell (FULL) again; it resumes." % (have, N, frames))
+    info_p = os.path.join(frames, "render_info.json")
+    info = json.load(open(info_p)) if os.path.exists(info_p) else {}
+    fps, N, step = info.get("out_fps", fps), info.get("count", N), info.get("step", 1)
+
+    def ok(i):
+        p = os.path.join(frames, "f_%04d.png" % i)
+        return os.path.exists(p) and os.path.getsize(p) > 0          # 0 bytes = placeholder of a frame in progress
+    need = [i for i in range(1, N + 1, step) if not ok(i)]
+    if need:
+        raise SystemExit("FRAMES: %d of %d still missing in %s (first: %d) -- run the render cell (FULL) again; "
+                         "it resumes." % (len(need), len(range(1, N + 1, step)), frames, need[0]))
+    if step > 1:                                  # animated on twos: repeat each rendered frame to fill the gaps
+        for i in range(1, N + 1):
+            if i % step != 1 % step and not ok(i):
+                src, dst = os.path.join(frames, "f_%04d.png" % (i - (i - 1) % step)), os.path.join(frames, "f_%04d.png" % i)
+                if os.path.exists(dst):
+                    os.remove(dst)
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copyfile(src, dst)
+        print("on twos: %d rendered frames -> %d frames at %d fps" % (len(range(1, N + 1, step)), N, fps))
     wav = mix(tl, a.build)
     os.makedirs(a.work, exist_ok=True)
     out = os.path.join(a.work, "%s_final.mp4" % name)

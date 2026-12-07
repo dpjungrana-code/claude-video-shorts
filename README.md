@@ -46,6 +46,7 @@ python3 engines/blender_3d_stickman/audio_sub_composer.py prepare --project proj
 blender -b --factory-startup --python-exit-code 1 -P engines/blender_3d_stickman/render_project.py -- \
         --timeline build/dpjung_fukuoka_case/timeline.json --out build/dpjung_fukuoka_case/frames --mode QA
 ```
-Target: Blender 4.2 LTS (the notebook pins 4.2.23).
+Target: Blender 4.2 LTS (the notebook pins 4.2.23). On Colab the setup cell benchmarks the renderer paths and picks
+Eevee on the T4 (NVIDIA EGL), else Cycles on the T4; it prints the GPU used and the FULL render estimate per `SPEED`.
 
 Public repo: code and scripts only. Media, `.blend`, `.glb`, keys and `.env` are ignored by `.gitignore`.

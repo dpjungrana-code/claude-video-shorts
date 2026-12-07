@@ -7,6 +7,10 @@ QA   : 4 composed check shots at 50 % resolution (qa_1.png .. qa_4.png) for the 
        face close-up, hand grip, OTS + lip-sync (shot_plan.qa_plan) -- plus a camera audit of every timeline shot
        through the same unobstructed-camera solver FULL uses.  --frames renders timeline frames instead.
 FULL : every frame as f_0001.png ...; existing frames are kept, so a re-run after a disconnect resumes.
+       --fps-mode 30 (every frame) | 24 (time-remapped to 24 fps, 1440 frames) | 15 (animated on twos: odd frames
+       only; audio_sub_composer finish repeats each one -> 30 fps).  --part k/n renders every n-th of those frames so
+       n Blender processes can share the GPU (the notebook runs 2).  Writes render_info.json for the encoder.
+--engine eevee (default) | cycles (GPU fallback when there is no OpenGL GPU for Eevee), --samples N.
 """
 import argparse
 import json
@@ -42,7 +46,25 @@ def parse():
     ap.add_argument("--glb-dir", default=None)
     ap.add_argument("--save-blend", default=None)
     ap.add_argument("--frames", default=None, help="QA: comma separated frame numbers (default: 4 picked frames)")
+    ap.add_argument("--engine", default=os.environ.get("STUDIO_ENGINE", "eevee"), choices=("eevee", "cycles"))
+    ap.add_argument("--samples", type=int, default=None, help="render samples (FULL default: Eevee 24, Cycles 12)")
+    ap.add_argument("--fps-mode", default="30", choices=("30", "24", "15"))
+    ap.add_argument("--part", default="0/1", help="k/n: this process renders every n-th frame, offset k")
+    ap.add_argument("--bench-samples", type=int, default=None, help="QA: samples of the full-quality timing frame")
     return ap.parse_args(argv)
+
+
+def time_remap(scene, src_fps, dst_fps):
+    """Render a src_fps animation at dst_fps with Blender's time stretching.  The direction of frame_map_old/new is
+    verified with frame_current_final (frame dst_fps must show time src_fps)."""
+    r = scene.render
+    for old, new in ((dst_fps, src_fps), (src_fps, dst_fps)):
+        r.frame_map_old, r.frame_map_new = old, new
+        scene.frame_set(dst_fps)
+        if abs(scene.frame_current_final - src_fps) < 0.05:
+            return True
+    r.frame_map_old = r.frame_map_new = 100
+    return False
 
 
 def resolve_point(name, f, chars, S):
@@ -75,7 +97,8 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.frame_start, scene.frame_end = 1, N
-    eng = LD.setup_render(scene, W, H, fps, a.mode)
+    eng = LD.setup_render(scene, W, H, fps, a.mode, engine=a.engine,
+                          samples=a.samples if a.mode == "FULL" else None)
     LD.gradient_sky(scene, **(P.get("sky") or {}))
     LD.key_lights(scene, mood=P.get("mood", "night"))
     log("engine", eng, "| %dx%d @ %d fps, %d frames, mode %s" % (W, H, fps, N, a.mode))
@@ -196,21 +219,54 @@ def main():
             frames = [int(x) for x in a.frames.split(",")]
         else:
             frames = [q["f0"] for q in qa_shots]
+        times = []
         for k, f in enumerate(frames[:8], 1):
             scene.frame_set(f)
             scene.render.filepath = os.path.join(os.path.abspath(a.out), "qa_%d.png" % k)
+            t1 = time.time()
             bpy.ops.render.render(write_still=True)
-            log("QA frame %d -> qa_%d.png" % (f, k))
+            times.append(time.time() - t1)
+            log("QA frame %d -> qa_%d.png  (%.2f s)" % (f, k, times[-1]))
+        if not a.frames:
+            # one frame at FULL quality (100 %, FULL samples, a new frame so Line Art recomputes) for the estimate
+            scene.render.resolution_percentage = 100
+            bs = a.bench_samples or (12 if a.engine == "cycles" else 24)
+            if a.engine == "cycles":
+                scene.cycles.samples = bs
+            else:
+                LD._set(scene.eevee, "taa_render_samples", bs)
+            scene.frame_set(frames[0] + 1)
+            scene.render.filepath = os.path.join(os.path.abspath(a.out), "bench_full.png")
+            t1 = time.time()
+            bpy.ops.render.render(write_still=True)
+            log("BENCH full-quality frame (%dx%d, %d samples, %s): %.2f s   QA frames avg %.2f s"
+                % (W, H, bs, eng, time.time() - t1, sum(times[1:] or times) / len(times[1:] or times)))
     else:
+        k, n = (int(x) for x in a.part.split("/"))
+        step, out_fps, n_out = 1, fps, N
+        if a.fps_mode == "15":
+            step = 2                                   # animated on twos; finish repeats every frame
+        elif a.fps_mode == "24":
+            if time_remap(scene, fps, 24):
+                out_fps, n_out = 24, int(round(N * 24.0 / fps))
+            else:
+                log("WARNING: time remap unavailable; rendering all %d frames at %d fps" % (N, fps))
+        scene.frame_start, scene.frame_end, scene.frame_step = 1 + k * step, n_out, step * n
+        todo = len(range(scene.frame_start, n_out + 1, scene.frame_step))
+        json.dump(dict(fps_mode=a.fps_mode if out_fps != fps or step != 1 else "30", out_fps=out_fps, step=step,
+                       count=n_out, engine=eng, samples=a.samples),
+                  open(os.path.join(a.out, "render_info.json"), "w"))
+        log("FULL part %d/%d: %d frames (of %d, step %d) at %d fps out" % (k + 1, n, todo, n_out, step, out_fps))
         scene.render.filepath = os.path.join(os.path.abspath(a.out), "f_")
         stats = {"n": 0, "t": time.time()}
 
         def post(sc, *_):
             stats["n"] += 1
-            if stats["n"] % 30 == 0:
+            if stats["n"] % 20 == 0 or stats["n"] == 3:
                 el = time.time() - stats["t"]
-                left = (N - sc.frame_current) * el / stats["n"]
-                log("frame %d/%d  %.2fs/frame  ~%.1f min left" % (sc.frame_current, N, el / stats["n"], left / 60))
+                left = (todo - stats["n"]) * el / stats["n"]
+                log("part %d: %d/%d frames  %.2f s/frame  ~%.1f min left" % (k + 1, stats["n"], todo, el / stats["n"],
+                                                                              left / 60))
         bpy.app.handlers.render_post.append(post)
         bpy.ops.render.render(animation=True)
     log("done")

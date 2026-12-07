@@ -99,7 +99,16 @@ Actions: `idle talk point think phone hold salute shock wave slam nod walk pocke
 
 ## 9. Workflow (Colab: `colab/render_blender_3d.ipynb`)
 1. Write `projects/<name>/project.json` (or drop it in `MyDrive/claude_video_shorts_media/<name>/`), push.
-2. Colab → `PROJECT_NAME`, `MODE = "QA"` → 4 frames at half resolution as one contact sheet (target 15–20 s of
-   render after the scene build; the cell prints the real timings). Check: faces, outlines, grips, framing.
+2. Colab → `PROJECT_NAME`, `MODE = "QA"` → 4 composed check frames at half resolution as one contact sheet + the
+   seconds of one full-quality frame and the FULL estimate. Check: faces, outlines, grips, framing.
 3. `MODE = "FULL"` → full 60 s render + mix + subtitles → `<name>_final.mp4` in the Drive folder.
+   `SPEED`: `fast` = animated on twos (900 rendered frames, each shown twice → 30 fps), 8 samples · `balanced` = 24 fps
+   (time-remapped, 1440 frames), 12 samples · `best` = 30 fps, 24 samples. `PARALLEL = 2` Blender processes share the GPU.
+
+**Renderer (setup cell probe, benchmarked on the real room + cast + Line Art at 1080×1920):**
+Eevee on the T4 through NVIDIA EGL (headless; the notebook registers the driver's glvnd ICD, which Colab lacks — without
+it Blender's EGL lands on Mesa → `EGL_BAD_MATCH` → software llvmpipe) → Eevee through VirtualGL → **Cycles on the T4**
+(OptiX/CUDA, few samples + denoiser, Line Art via Xvfb) → software Eevee. Eevee is the reference look; the Cycles
+fallback approximates the 3 bands (sun-angle Toon BSDFs calibrated to the band colours, cast shadows kept, no warm/rim
+light bands), so check its QA sheet before a FULL render.
 Never commit media, `.blend`, `.glb`, keys or `.env` (see `.gitignore`); the repo is public.
