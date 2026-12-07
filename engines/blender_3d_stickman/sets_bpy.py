@@ -15,7 +15,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 import lookdev_bpy as LD
-from camera_director_bpy import Room
+from camera_director_bpy import WALL_CLEAR, Room
 from stickrig_bpy import CLEAR, MeshBuilder
 
 GLB_DEFAULTS = {          # role -> Poly Haven CC0 asset id (tools/fetch_cc0_glb.py caches these)
@@ -27,6 +27,7 @@ GLB_DEFAULTS = {          # role -> Poly Haven CC0 asset id (tools/fetch_cc0_glb
 class SetInfo:
     def __init__(self):
         self.room, self.props, self.anchors, self.objects = None, {}, {}, []
+        self.occluders = {}         # {"shell": [...], "furniture": [...], "exterior": [...]} for the camera BVH
 
 
 def _coll(scene, name):
@@ -76,6 +77,15 @@ def wall_y(mb, mat, x0, x1, y0, y1, z0, z1, holes=()):
         mb.F.append(tuple(base + i for i in f))
         mb.FM.append(mi)
         mb.SM.append(False)
+
+
+def window_panes(c, w, z0, z1, bar=0.05):
+    """Centres (u, z) of the 4 glass panes left by window_frame (upper panes first)."""
+    g = CLEAR
+    zh = (z0 + z1) / 2 + 0.05
+    us = ((c - w / 2 + bar + g + c - 0.015) / 2, (c + 0.015 + c + w / 2 - bar - g) / 2)
+    zs = ((zh + 0.015 + z1 - bar - g) / 2, (z0 + bar + g + zh - 0.015) / 2)
+    return [(u, z) for z in zs for u in us]
 
 
 def window_frame(mb, mat, plane, axis, c, w, z0, z1, depth, bar=0.05):
@@ -268,7 +278,8 @@ def build(set_name, scene, glb_dir=None, glb_map=None, props_spec=None):
     cur = LD.toon("#E89A8C")
     for sx in (-1, 1):
         shell.box((win_c + sx * (win_w / 2 + 0.16), Y0 + 0.06, 1.35), (0.26, 0.05, 2.0), cur, "set")
-    S.objects.append(_obj(shell, "room_shell", coll))
+    shell_o = _obj(shell, "room_shell", coll)
+    S.objects.append(shell_o)
 
     # exterior: ground, road, Fukuoka-ish blocks with lit windows, a tower, street lamps, moon
     ext = MeshBuilder()
@@ -296,7 +307,8 @@ def build(set_name, scene, glb_dir=None, glb_map=None, props_spec=None):
     for lx in (-8.0, -2.0, 4.0, 10.0):
         ext.tube([(lx, -3.0, 0.0), (lx, -3.0, 3.2), (lx + 0.5, -3.2, 3.5)], 0.06, LD.toon("#4A4660"), "set", sides=10)
         ext.sphere((lx + 0.6, -3.25, 3.45), 0.18, LD.emission_material("street_lamp", "#FFF0C8", 2.0), "set", seg=16)
-    S.objects.append(_obj(ext, "exterior", coll))
+    ext_o = _obj(ext, "exterior", coll)
+    S.objects.append(ext_o)
     moon = MeshBuilder()
     moon.sphere((-40.0, -150.0, 60.0), 6.0, LD.emission_material("moon", "#FFF3D6", 1.4), "set", seg=32)
     mo = _obj(moon, "moon", coll)
@@ -339,9 +351,13 @@ def build(set_name, scene, glb_dir=None, glb_map=None, props_spec=None):
         o.location, o.rotation_euler = (x, y, z), (0, 0, yaw)
         S.props[name] = o
 
-    S.room = Room(X0, X1, Y0, Y1, 0.0, H, margin=0.22,
+    panes = [Vector((u, Y0 - T / 2, z)) for u, z in window_panes(win_c, win_w, win_z0, win_z1)]
+    S.room = Room(X0, X1, Y0, Y1, 0.0, H, margin=WALL_CLEAR,
                   window=dict(center=Vector((win_c, Y0 - T / 2, (win_z0 + win_z1) / 2)), out=Vector((0, -1, 0)),
-                              w=win_w, h=win_z1 - win_z0))
+                              w=win_w, h=win_z1 - win_z0, panes=panes))
+    # what can block the camera (props are left out: they move with the hands)
+    S.occluders = dict(shell=[shell_o], exterior=[ext_o],
+                       furniture=[o for o in coll.objects if o.name not in (shell_o.name, ext_o.name, mo.name)])
     S.anchors = {"desk": (-1.45, 2.12, desk_h), "door": (door_c, Y1, 1.2), "window": (win_c, Y0, 1.4),
                  "desk_phone": tuple(S.props["phone"].location) if "phone" in S.props else (-1.15, 1.98, top)}
     return S

@@ -6,8 +6,8 @@ name its own moves ("camera": [...]); otherwise CYCLE fills in, never repeating 
 """
 import math
 
-MOVES = ("drone_fly_in", "window_push_in", "orbit_360", "ots", "ecu_hand", "ecu_eyes", "dutch_tilt",
-         "low_angle", "high_angle", "crash_zoom", "medium", "wide", "tracking")
+MOVES = ("drone_fly_in", "window_push_in", "orbit_360", "ots", "ecu_hand", "ecu_eyes", "mcu", "dutch_tilt",
+         "low_angle", "high_angle", "crash_zoom", "medium", "wide", "establish", "tracking")
 CYCLE = ("medium", "ecu_eyes", "ots", "dutch_tilt", "low_angle", "ecu_hand", "orbit_360", "high_angle",
          "crash_zoom", "window_push_in", "wide")
 SHOT_LEN = 2.5
@@ -68,6 +68,105 @@ def plan_shots(lines, duration, fps, main, seed=0):
             prev = move
     shots[-1]["f1"] = t2f(duration, fps) + 1
     return shots
+
+
+GRIP_ACTS = ("phone", "hold", "pocket_grab")
+PICK_GRIP = 7 + 10 + 3     # stickrig act_phone with "pick": hand on the phone at T_IN + 10; +3 = lifting it
+OPEN_MOUTH = ("A", "AA", "O", "E")
+
+
+def qa_plan(lines, project, drop_frame=None, visemes=None):
+    """The 4 QA contact-sheet shots, each one frame, all through the same unobstructed-camera solver as FULL:
+      1 establish  wide two-shot inside the room: both characters + desk / clock / furniture
+      2 mcu        medium close-up of the protagonist: full face, glasses, expression (just after the drop)
+      3 ecu_hand   the black 5-finger hand gripping its prop
+      4 ots        over the protagonist's shoulder onto the other character while they talk (lip-sync)
+    project.json "qa": [{"line": i, "at": 0..1, "move": ..., "subject": ..., "counter": ..., "hand": "R"}]
+    replaces the automatic picks.  -> [{f0, f1, move, subject, counter, line, var, label, hand?}]"""
+    cast = list(project.get("cast") or {})
+    main = cast[0] if cast else None
+    others = [c for c in cast if c != main]
+    enter = {n: (c.get("enter_line") or 0) for n, c in (project.get("cast") or {}).items()}
+
+    def frame(i, at):
+        ln = lines[i]
+        return int(ln["f0"] + min(max(at, 0.0), 0.98) * max(1, ln["f1"] - ln["f0"]))
+
+    def acts(ln, name):
+        return [a.get("do") for a in action_list((ln.get("act") or {}).get(name))]
+
+    def present(i):
+        return [n for n in cast if enter[n] <= i]
+
+    def shot(f, move, subject, counter, i, label, **kw):
+        d = dict(f0=f, f1=f + 1, move=move, subject=subject, counter=counter, line=i, var=0.0, label=label)
+        d.update(kw)
+        return d
+
+    custom = project.get("qa")
+    if custom:
+        out = []
+        for k, q in enumerate(custom[:8]):
+            i = int(q.get("line", 0))
+            out.append(shot(frame(i, float(q.get("at", 0.5))), q.get("move", "medium"), q.get("subject", main),
+                            q.get("counter"), i, q.get("label", "qa%d" % (k + 1)),
+                            **{k2: q[k2] for k2 in ("hand", "var", "pane") if k2 in q}))
+        return out
+
+    n = len(lines)
+    out = []
+    # 1 -- establish: the last line before the CTA with everybody in the room and nobody walking
+    pool = [i for i in range(n) if len(present(i)) == len(cast) and not any("walk" in acts(lines[i], c) for c in cast)]
+    i1 = ([i for i in pool if i < n - 1] or pool or [n // 2])[-1]
+    out.append(shot(frame(i1, 0.5), "establish", main, others[0] if others else None, i1, "wide room"))
+    # 2 -- protagonist close-up, ~0.7 s after the drop (the twist face) or mid-film
+    if drop_frame:
+        f2 = drop_frame + 20
+        i2 = max([i for i in range(n) if lines[i]["f0"] <= f2] or [0])
+    else:
+        i2 = n // 2
+        f2 = frame(i2, 0.5)
+    out.append(shot(f2, "mcu", main, None, i2, "face close-up"))
+    # 3 -- the hand gripping a prop: phone / held prop first, else the pocket grab
+    pick = None
+    for kinds in (("phone", "hold"), ("pocket_grab",)):
+        for i in range(n):
+            for spec in action_list((lines[i].get("act") or {}).get(main)):
+                if spec.get("do") in kinds:
+                    pick = (i, spec)
+                    break
+            if pick:
+                break
+        if pick:
+            break
+    if pick:
+        i3, spec = pick
+        side = spec.get("side", "L") if spec.get("do") == "pocket_grab" else "R"
+        if spec.get("do") == "phone" and spec.get("pick"):
+            f3 = lines[i3]["f0"] + PICK_GRIP            # fingers closed round the phone, lifting it off the desk
+        else:
+            f3 = frame(i3, 0.6 if spec.get("do") != "pocket_grab" else 0.25)
+        out.append(shot(f3, "ecu_hand", main, None, i3, "hand grip", hand=side))
+    else:
+        out.append(shot(frame(n // 3, 0.5), "ecu_hand", main, None, n // 3, "hand"))
+    # 4 -- over the protagonist's shoulder onto another character while they speak (mouth open)
+    i4 = next((i for i in range(n) if lines[i].get("speaker") in others), None)
+    if i4 is not None:
+        ln = lines[i4]
+        a, b = ln.get("fs0", ln["f0"]), ln.get("fs1", ln["f1"] - 1)
+        mid = (a + b) // 2
+        f4 = mid
+        if visemes:
+            opens = [f for f in range(a, b + 1) if f < len(visemes) and visemes[f] in OPEN_MOUTH]
+            if opens:
+                f4 = min(opens, key=lambda f: abs(f - mid))
+        out.append(shot(f4, "ots", ln["speaker"], main, i4, "OTS + lip-sync"))
+    elif others:
+        i4 = next((i for i in range(n) if len(present(i)) > 1), n - 1)
+        out.append(shot(frame(i4, 0.5), "ots", others[0], main, i4, "OTS"))
+    else:
+        out.append(shot(frame(n - 1, 0.5), "medium", main, None, n - 1, "medium"))
+    return out
 
 
 def walk_footsteps(t_start, dist, fps):

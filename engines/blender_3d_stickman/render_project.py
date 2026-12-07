@@ -3,7 +3,9 @@
     blender -b --factory-startup -P engines/blender_3d_stickman/render_project.py -- \
         --timeline BUILD/timeline.json --out BUILD/frames --mode QA|FULL [--glb-dir DIR] [--save-blend f.blend]
 
-QA   : 4 frames at 50 % resolution (qa_1.png .. qa_4.png) for the contact sheet.
+QA   : 4 composed check shots at 50 % resolution (qa_1.png .. qa_4.png) for the contact sheet -- wide room,
+       face close-up, hand grip, OTS + lip-sync (shot_plan.qa_plan) -- plus a camera audit of every timeline shot
+       through the same unobstructed-camera solver FULL uses.  --frames renders timeline frames instead.
 FULL : every frame as f_0001.png ...; existing frames are kept, so a re-run after a disconnect resumes.
 """
 import argparse
@@ -53,6 +55,14 @@ def resolve_point(name, f, chars, S):
     if name in S.anchors:
         return Vector(S.anchors[name])
     return None
+
+
+def summarize(report, log, what):
+    ok = sum(1 for r in report if r["ok"] and not r["changed"])
+    moved = [r for r in report if r["ok"] and r["changed"]]
+    bad = [r for r in report if not r["ok"]]
+    log("camera %s: %d shots -- %d clear as planned, %d re-angled/pulled in, %d NOT fully clear"
+        % (what, len(report), ok, len(moved), len(bad)))
 
 
 def main():
@@ -129,10 +139,25 @@ def main():
         ch.flush()
     log("acting keyed")
 
-    # ------------------------------------------------------------------ camera
-    D = CD.Director(scene, S.room, fps, chars, S.props, S.anchors)
-    D.bake(tl["shots"], N)
-    log("camera: %d shots" % len(tl["shots"]))
+    # ------------------------------------------------------------------ camera (unobstructed-camera solver)
+    occ = CD.Occluders(S.occluders, chars, bpy.context.evaluated_depsgraph_get())
+    log("camera occluders:", ", ".join(sorted(occ.trees)))
+    D = CD.Director(scene, S.room, fps, chars, S.props, S.anchors, occluders=occ, log=log)
+    qa_shots = None
+    if a.mode == "QA" and not a.frames:
+        log("camera audit of the FULL timeline:")
+        for sh in tl["shots"]:
+            D.solve(sh, sh["f0"], min(sh["f1"], N + 1))
+        summarize(D.report, log, "timeline")
+        D.report = []
+        qa_shots = SP.qa_plan(lines, P, tl.get("drop_frame"), tl.get("visemes"))
+        D.bake(qa_shots, N)
+        summarize(D.report, log, "QA")
+        for k, q in enumerate(qa_shots, 1):
+            log("QA %d: frame %d  %-9s %s (line %d)" % (k, q["f0"], q["move"], q["label"], q["line"] + 1))
+    else:
+        D.bake(tl["shots"], N)
+        summarize(D.report, log, "timeline")
 
     # ------------------------------------------------------------------ eyes / head tracking + face
     line_of = [0] * (N + 2)
@@ -170,8 +195,7 @@ def main():
         if a.frames:
             frames = [int(x) for x in a.frames.split(",")]
         else:
-            drop = tl.get("drop_frame")
-            frames = [max(1, int(N * 0.05)), (drop + 8) if drop else int(N * 0.38), int(N * 0.66), int(N * 0.93)]
+            frames = [q["f0"] for q in qa_shots]
         for k, f in enumerate(frames[:8], 1):
             scene.frame_set(f)
             scene.render.filepath = os.path.join(os.path.abspath(a.out), "qa_%d.png" % k)
