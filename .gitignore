@@ -1,0 +1,68 @@
+# claude-video-shorts -- PUBLIC repo: code, project.json scripts and notebooks ONLY.
+# Media, renders, caches and secrets live on the Mac / in MyDrive/claude_video_shorts_media/.
+
+# --- secrets (never commit) ---------------------------------------------------
+.env
+.env.*
+*secret*
+*key*
+*token*
+*.pem
+credentials*.json
+service_account*.json
+.claude/settings.local.json
+
+# --- audio / video -------------------------------------------------------------
+*.wav
+*.WAV
+*.mp3
+*.mp4
+*.MP4
+*.m4a
+*.aac
+*.flac
+*.ogg
+*.opus
+*.mov
+*.MOV
+*.m4v
+*.mkv
+*.webm
+*.avi
+
+# --- 3D assets and Blender files -----------------------------------------------
+*.glb
+*.gltf
+*.bin
+*.blend
+*.blend1
+*.blend@
+*.fbx
+*.usd*
+*.exr
+*.hdr
+
+# --- renders, frames, contact sheets, build output -----------------------------
+build/
+renders/
+frames/
+*_build/
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.zip
+*.tar
+*.tar.xz
+*.log
+
+# --- python / node / OS ----------------------------------------------------------
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+node_modules/
+.venv/
+venv/
+.DS_Store
+Thumbs.db

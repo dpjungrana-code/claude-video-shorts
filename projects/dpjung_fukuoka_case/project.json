@@ -1,0 +1,99 @@
+{
+  "title": "फुकुओकामा 'पुलिस'को फोन — एउटा ठगीको कथा",
+  "channel": "@Dp Jung",
+  "note": "Illustrative (fictional) safety story. Fact used: Japanese police never ask for money by phone; emergency number 110.",
+  "aspect_ratio": "9:16",
+  "fps": 30,
+  "duration": {"min": 60, "max": 62},
+  "genre": "suspense_thriller",
+  "set": "fukuoka_room",
+  "mood": "night",
+  "sky": {"top": "#2E3566", "horizon": "#F3B8A5", "ground": "#3A3550", "ambient": 0.55},
+  "line_thickness": 22,
+  "lead_in": 0.6,
+  "gap": 0.3,
+  "drop_gap": 0.62,
+  "tail": 1.4,
+  "drop_line": 5,
+  "voice": {
+    "name": "ne-NP-SagarNeural",
+    "rate": "+0%",
+    "say_as": {"@Dp Jung": "डीपी जङ", "११०": "एक सय दश"}
+  },
+  "props": ["phone", "atm_card", "case_file", "coffee_cup"],
+  "glb": {},
+  "cast": {
+    "ramesh": {"preset": "student", "glasses": true, "spawn": [-1.15, 1.62], "yaw": 180, "expr": "neutral"},
+    "officer": {"preset": "japanese_police", "spawn": [1.6, 3.4], "yaw": 0, "expr": "neutral", "enter_line": 7}
+  },
+  "lines": [
+    {"text": "फुकुओका, राति एघार बजे। नेपाली विद्यार्थी रमेशको फोन अचानक बज्यो।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": "idle"}, "expr": {"ramesh": "neutral"}, "look": {"ramesh": "phone"},
+     "camera": ["drone_fly_in", "window_push_in"],
+     "sfx": [{"kind": "phone_buzz", "at": 2.2, "repeat": 3, "every": 0.9, "gain": 0.7}]},
+
+    {"text": "उताबाट कडा आवाज आयो — म पुलिस बोल्दैछु, तिम्रो बैंक खाता अपराधमा प्रयोग भएको छ।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": {"do": "phone", "pick": true}}, "expr": {"ramesh": "shocked"}, "look": {"ramesh": "front"},
+     "camera": ["ecu_hand", "ots"],
+     "sfx": [{"kind": "glitch", "at": 0.9, "gain": 0.35}]},
+
+    {"text": "रमेशको मुटु ढुकढुक गर्न थाल्यो, हात काम्न थाल्यो।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": {"do": "walk", "to": [-0.9, 1.05], "face": 0, "keep": ["R"]}}, "expr": {"ramesh": "scared"},
+     "camera": ["ecu_eyes", "dutch_tilt"],
+     "sfx": [{"kind": "heartbeat", "at": 0.1, "repeat": 4, "every": 0.72, "gain": 0.9}]},
+
+    {"text": "फोन गर्नेले धम्की दियो — अहिल्यै सबै पैसा सुरक्षित खातामा पठाऊ, नत्र आज रातै पक्राउ पर्छौ।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": "phone"}, "expr": {"ramesh": "worried"},
+     "camera": ["orbit_360", "crash_zoom"],
+     "sfx": [{"kind": "stinger", "at": 1.2, "gain": 0.45}]},
+
+    {"text": "डराएको रमेशले खल्तीबाट एटीएम कार्ड निकाल्यो, र ढोकातिर हिँड्यो।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": [{"do": "pocket_grab", "prop": "atm_card", "side": "L", "dur": 1.0},
+                        {"do": "walk", "to": [0.55, 1.55], "keep": ["R"]}]},
+     "expr": {"ramesh": "worried"}, "look": {"ramesh": "door"},
+     "camera": ["low_angle", "tracking"]},
+
+    {"text": "तर ढोकामा पुग्नै लाग्दा उसलाई शंका लाग्यो — के साँचो पुलिसले फोनमा पैसा माग्छ र?",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": "shock"}, "expr": {"ramesh": "suspicious"},
+     "camera": ["ecu_eyes", "dutch_tilt"]},
+
+    {"text": "उसले तुरुन्तै फोन काट्यो, र सिधै ११० मा फोन गर्यो।",
+     "speaker": "narrator", "focus": "ramesh",
+     "act": {"ramesh": "phone"}, "expr": {"ramesh": "determined"},
+     "camera": ["ecu_hand", "medium"],
+     "sfx": [{"kind": "beep", "at": 0.7, "gain": 0.5}, {"kind": "phone_buzz", "at": 2.0, "gain": 0.4}]},
+
+    {"text": "केही मिनेटमै फुकुओका प्रहरीका एक अधिकारी आइपुगे।",
+     "speaker": "narrator", "focus": "officer", "counter": "ramesh",
+     "act": {"officer": {"do": "walk", "to": [1.25, 1.35], "face": -105},
+             "ramesh": {"do": "walk", "to": [0.5, 1.5], "face": 78, "keep": ["R"]}},
+     "expr": {"ramesh": "surprised", "officer": "neutral"}, "look": {"ramesh": "officer", "officer": "ramesh"},
+     "camera": ["wide", "low_angle"],
+     "sfx": [{"kind": "door_knock", "at": 0.0, "gain": 0.6}]},
+
+    {"text": "यो ठगी हो। जापानी प्रहरीले कहिल्यै फोनमा पैसा माग्दैन। धेरै विदेशी विद्यार्थी यस्तै जालमा पर्छन्।",
+     "speaker": "officer", "voice": "ne-NP-HemkalaNeural", "focus": "officer", "counter": "ramesh",
+     "act": {"officer": "talk", "ramesh": "nod"}, "expr": {"officer": "determined", "ramesh": "sad"},
+     "look": {"ramesh": "officer"},
+     "camera": ["ots", "medium", "ecu_eyes"]},
+
+    {"text": "याद राख्नुहोस् — फोनमा पुलिस भन्दैमा पैसा नपठाउनुहोस्, शंका लागे ११० मा फोन गर्नुहोस्।",
+     "speaker": "narrator", "focus": "ramesh", "counter": "officer",
+     "act": {"officer": "salute", "ramesh": "nod"}, "expr": {"officer": "happy", "ramesh": "happy"},
+     "camera": ["orbit_360", "high_angle"],
+     "sfx": [{"kind": "chime_s", "at": 0.2, "gain": 0.4}]},
+
+    {"text": "जापानमा सुरक्षित रहने यस्ता कथाका लागि @Dp Jung लाई फलो गर्नुहोस्।",
+     "speaker": "narrator", "focus": "ramesh", "counter": "officer",
+     "act": {"ramesh": "wave", "officer": "wave"}, "expr": {"ramesh": "laugh", "officer": "happy"},
+     "look": {"ramesh": "camera", "officer": "camera"},
+     "camera": ["medium", "wide"],
+     "sfx": [{"kind": "bell_chime", "at": 0.4, "gain": 0.4}]}
+  ]
+}

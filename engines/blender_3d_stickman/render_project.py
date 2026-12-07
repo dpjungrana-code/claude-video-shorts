@@ -1,0 +1,201 @@
+"""Blender entry point: timeline.json (from audio_sub_composer.py prepare) -> animated scene -> PNG frames.
+
+    blender -b --factory-startup -P engines/blender_3d_stickman/render_project.py -- \
+        --timeline BUILD/timeline.json --out BUILD/frames --mode QA|FULL [--glb-dir DIR] [--save-blend f.blend]
+
+QA   : 4 frames at 50 % resolution (qa_1.png .. qa_4.png) for the contact sheet.
+FULL : every frame as f_0001.png ...; existing frames are kept, so a re-run after a disconnect resumes.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import bpy  # noqa: E402
+from mathutils import Vector  # noqa: E402
+
+import camera_director_bpy as CD  # noqa: E402
+import lookdev_bpy as LD  # noqa: E402
+import sets_bpy as SETS  # noqa: E402
+import shot_plan as SP  # noqa: E402
+import stickrig_bpy as SR  # noqa: E402
+
+T0 = time.time()
+
+
+def log(*a):
+    print("[%6.1fs]" % (time.time() - T0), *a, flush=True)
+
+
+def parse():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--timeline", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--mode", default="QA", choices=("QA", "FULL"))
+    ap.add_argument("--glb-dir", default=None)
+    ap.add_argument("--save-blend", default=None)
+    ap.add_argument("--frames", default=None, help="QA: comma separated frame numbers (default: 4 picked frames)")
+    return ap.parse_args(argv)
+
+
+def resolve_point(name, f, chars, S):
+    if name is None:
+        return None
+    if name in chars:
+        return chars[name].world_point(f, "head")
+    if name in S.props:
+        return S.props[name].matrix_world.translation.copy()
+    if name in S.anchors:
+        return Vector(S.anchors[name])
+    return None
+
+
+def main():
+    a = parse()
+    tl = json.load(open(a.timeline, encoding="utf-8"))
+    P, fps, N = tl["project"], tl["fps"], tl["frames"]
+    W, H = (1920, 1080) if P.get("aspect_ratio") == "16:9" else (1080, 1920)
+    os.makedirs(a.out, exist_ok=True)
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 1, N
+    eng = LD.setup_render(scene, W, H, fps, a.mode)
+    LD.gradient_sky(scene, **(P.get("sky") or {}))
+    LD.key_lights(scene, mood=P.get("mood", "night"))
+    log("engine", eng, "| %dx%d @ %d fps, %d frames, mode %s" % (W, H, fps, N, a.mode))
+
+    S = SETS.build(P.get("set", "fukuoka_room"), scene, a.glb_dir, P.get("glb"), P.get("props"))
+    log("set built:", len(S.props), "props")
+
+    ccoll = bpy.data.collections.new("Cast")
+    scene.collection.children.link(ccoll)
+    chars = {}
+    for i, (name, c) in enumerate(P["cast"].items()):
+        ch = SR.Character(name, c.get("preset", "civilian"), c.get("colors"), c.get("glasses"),
+                          location=c.get("spawn", (0, 0)), yaw_deg=c.get("yaw", 0.0), collection=ccoll,
+                          nframes=N, fps=fps, seed=i + 1)
+        chars[name] = ch
+        enter = c.get("enter_line")
+        if enter is not None and 0 < enter < len(tl["lines"]):             # hidden until their entrance
+            kh = SR.Keys(ch.mesh, name + "_vis")
+            kh.add("hide_render", 0, 0, 1.0, "CONSTANT")
+            kh.add("hide_render", 0, tl["lines"][enter]["f0"], 0.0, "CONSTANT")
+            kh.flush()
+    log("cast:", ", ".join("%s(%s)" % (n, c.preset) for n, c in chars.items()))
+
+    # ------------------------------------------------------------------ acting
+    ctx = dict(fps=fps, props=S.props, anchors=S.anchors, chars=chars)
+    expr = {n: c.get("expr", "neutral") for n, c in P["cast"].items()}
+    lines = tl["lines"]
+    for i, ln in enumerate(lines):
+        f0, f1 = ln["f0"], ln["f1"]
+        for name, ch in chars.items():
+            default = "talk" if ln.get("speaker") == name else "idle"
+            specs = SP.action_list((ln.get("act") or {}).get(name, default))
+            t = f0
+            for k, spec in enumerate(specs):
+                fe = f1 if (k == len(specs) - 1 or not spec.get("dur")) else min(f1, t + int(round(spec["dur"] * fps)))
+                do = spec.get("do", "idle")
+                fn = SR.ACTIONS.get(do, SR.act_idle)
+                kw = {}
+                if do == "walk":
+                    kw = dict(to=spec.get("to"), face_yaw=spec.get("face"), keep=tuple(spec.get("keep", ())))
+                elif do in ("phone", "hold", "pocket_grab"):
+                    pname = spec.get("prop", {"phone": "phone", "hold": "case_file", "pocket_grab": "atm_card"}[do])
+                    prop = S.props.get(pname)
+                    kw = dict(prop=prop, offset=SETS.GRIP_OFFSET.get(pname))
+                    if do == "phone" and spec.get("pick") and prop is not None:
+                        kw["pick_from"] = tuple(prop.location)
+                    if do == "pocket_grab":
+                        kw["side"] = spec.get("side", "L")
+                elif do == "point":
+                    kw = dict(target=resolve_point(spec.get("at"), t, chars, S))
+                fn(ch, t, fe, ctx, **kw)
+                t = fe
+            if (ln.get("expr") or {}).get(name):
+                expr[name] = ln["expr"][name]
+            ch.set_expression(f0, f1, expr[name])
+        sp = ln.get("speaker")
+        if sp in chars:
+            fs0, fs1 = ln["fs0"], ln["fs1"]
+            chars[sp].lipsync(fs0, fs1 + 1, tl["visemes"][fs0:fs1 + 1])
+    for ch in chars.values():
+        ch.flush()
+    log("acting keyed")
+
+    # ------------------------------------------------------------------ camera
+    D = CD.Director(scene, S.room, fps, chars, S.props, S.anchors)
+    D.bake(tl["shots"], N)
+    log("camera: %d shots" % len(tl["shots"]))
+
+    # ------------------------------------------------------------------ eyes / head tracking + face
+    line_of = [0] * (N + 2)
+    for i, ln in enumerate(lines):
+        for f in range(ln["f0"], min(ln["f1"], N + 1)):
+            line_of[f] = i
+    for i in range(1, N + 2):
+        if line_of[i] == 0 and i > lines[0]["f1"]:
+            line_of[i] = line_of[i - 1]
+    for name, ch in chars.items():
+        def target(f, name=name, ch=ch):
+            ln = lines[line_of[min(max(f, 1), N + 1)]]
+            spk = ln.get("speaker")
+            dflt = "camera" if (spk == name or spk not in chars) else spk
+            spec = (ln.get("look") or {}).get(name, dflt)
+            if spec == "camera":
+                return D.cam_pos(f)
+            if spec == "front":
+                return None
+            if spec == "down":
+                return ch.world_point(f, "head") + ch.front(f) * 0.8 - Vector((0, 0, 0.9))
+            return resolve_point(spec, f, chars, S)
+        look = ch.bake_look(target)
+        ch.bake_face(look)
+        ch.flush()
+    log("eyes, blinks, lip-sync keyed")
+
+    LD.line_art(scene, color=P.get("ink", "#1B1820"), thickness=P.get("line_thickness"))
+    log("line art on")
+    if a.save_blend:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(a.save_blend))
+
+    # ------------------------------------------------------------------ render
+    if a.mode == "QA":
+        if a.frames:
+            frames = [int(x) for x in a.frames.split(",")]
+        else:
+            drop = tl.get("drop_frame")
+            frames = [max(1, int(N * 0.05)), (drop + 8) if drop else int(N * 0.38), int(N * 0.66), int(N * 0.93)]
+        for k, f in enumerate(frames[:8], 1):
+            scene.frame_set(f)
+            scene.render.filepath = os.path.join(os.path.abspath(a.out), "qa_%d.png" % k)
+            bpy.ops.render.render(write_still=True)
+            log("QA frame %d -> qa_%d.png" % (f, k))
+    else:
+        scene.render.filepath = os.path.join(os.path.abspath(a.out), "f_")
+        stats = {"n": 0, "t": time.time()}
+
+        def post(sc, *_):
+            stats["n"] += 1
+            if stats["n"] % 30 == 0:
+                el = time.time() - stats["t"]
+                left = (N - sc.frame_current) * el / stats["n"]
+                log("frame %d/%d  %.2fs/frame  ~%.1f min left" % (sc.frame_current, N, el / stats["n"], left / 60))
+        bpy.app.handlers.render_post.append(post)
+        bpy.ops.render.render(animation=True)
+    log("done")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
