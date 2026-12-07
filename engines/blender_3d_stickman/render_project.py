@@ -226,13 +226,13 @@ def main():
         for f in range(1, N + 1, 7):
             left_on = ((f // 7) % 2) == 0
             for idx, (lo, mat) in enumerate(lamps):
-                emi = mat.node_tree.nodes.get("Emission")
+                emi = next((n for n in mat.node_tree.nodes if n.type == "EMISSION"), None)
                 if emi is not None:
                     emi.inputs["Strength"].default_value = 12.0 if ((idx == 0) == left_on) else 0.6
                     emi.inputs["Strength"].keyframe_insert("default_value", frame=f)
             if pflash is not None:
                 pflash.data.energy = 260.0 if left_on else 170.0
-                pflash.data.energy_key = pflash.data.keyframe_insert("energy", frame=f)
+                pflash.data.keyframe_insert("energy", frame=f)
                 pflash.location.x = 2.05 if left_on else 2.75
                 pflash.keyframe_insert("location", frame=f)
     if "hero_atm_card" in anim:

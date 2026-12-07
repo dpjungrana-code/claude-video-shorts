@@ -374,7 +374,10 @@ def image_emission_material(name, img, strength=1.8):
     N, L = mat.node_tree.nodes, mat.node_tree.links
     out = N.new("ShaderNodeOutputMaterial")
     uv = N.new("ShaderNodeUVMap")
-    tex = N.new("ShaderNodeTexImage", image=img, interpolation="Linear", extension="CLIP")
+    tex = N.new("ShaderNodeTexImage")
+    tex.image = img
+    tex.interpolation = "Linear"
+    tex.extension = "CLIP"
     emi = N.new("ShaderNodeEmission")
     emi.inputs["Strength"].default_value = strength
     L.new(uv.outputs["UV"], tex.inputs["Vector"])
@@ -437,12 +440,17 @@ def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambi
     if use_stars:
         vor = N.new("ShaderNodeTexVoronoi")
         vor.inputs["Scale"].default_value = 135.0
-        st_lt = N.new("ShaderNodeMath", operation="LESS_THAN")
+        st_lt = N.new("ShaderNodeMath")
+        st_lt.operation = "LESS_THAN"
         st_lt.inputs[1].default_value = 0.035
-        hi_gt = N.new("ShaderNodeMath", operation="GREATER_THAN")
+        hi_gt = N.new("ShaderNodeMath")
+        hi_gt.operation = "GREATER_THAN"
         hi_gt.inputs[1].default_value = 0.14
-        st_m = N.new("ShaderNodeMath", operation="MULTIPLY")
-        st_mix = N.new("ShaderNodeMix", data_type="RGBA", blend_type="ADD")
+        st_m = N.new("ShaderNodeMath")
+        st_m.operation = "MULTIPLY"
+        st_mix = N.new("ShaderNodeMix")
+        st_mix.data_type = "RGBA"
+        st_mix.blend_type = "ADD"
         L.new(tc.outputs["Generated"], vor.inputs["Vector"])
         L.new(vor.outputs["Distance"], st_lt.inputs[0])
         L.new(sep.outputs["Z"], hi_gt.inputs[0])
