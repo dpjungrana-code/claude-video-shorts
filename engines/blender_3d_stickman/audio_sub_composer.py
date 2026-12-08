@@ -34,7 +34,7 @@ sys.path.insert(0, HERE)
 from common import music as MU  # noqa: E402
 from common import sfx as AU  # noqa: E402
 from common import voice as VO  # noqa: E402
-from common.fonts import FAMILY, font_path  # noqa: E402
+from common.fonts import CJK_FAMILY, FAMILY, cjk_font_path, font_path  # noqa: E402
 from common.tools import FFMPEG  # noqa: E402
 import shot_plan as SP  # noqa: E402
 
@@ -188,10 +188,9 @@ def _find_timing_sidecar(voice_path):
     return None
 
 
-def _render_card_png(out_png, w, h, bg_hex, box_cmds, ass_styles, ass_events):
-    tex_dir = os.path.dirname(out_png)
+def _render_card_png(out_png, w, h, bg_hex, box_cmds, ass_styles, ass_events, fonts_dir_override=None):
     ass_path = out_png[:-4] + ".ass"
-    fdir = os.path.dirname(font_path()).replace(":", "\\:")
+    fdir = (fonts_dir_override or os.path.dirname(font_path())).replace(":", "\\:")
     ass_txt = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
@@ -211,69 +210,114 @@ def _render_card_png(out_png, w, h, bg_hex, box_cmds, ass_styles, ass_events):
 
 
 def _render_story_cards(build_dir):
-    """Pre-render crisp Devanagari + Japanese PNG badges/stamps for the Fukuoka case story via FFmpeg + libass."""
+    """Pre-render crisp Devanagari + Japanese CJK PNG badges/stamps via FFmpeg + libass."""
     try:
         tex_dir = os.path.join(build_dir, "textures")
         os.makedirs(tex_dir, exist_ok=True)
-        font_path()  # verify font is available before running cards
+        dev_p = font_path()  # verify Devanagari font is available before running cards
+        cjk_p = cjk_font_path()
+        if cjk_p:
+            try:
+                both_dir = os.path.commonpath([os.path.dirname(dev_p), os.path.dirname(cjk_p)])
+            except ValueError:
+                both_dir = os.path.dirname(cjk_p)
+        else:
+            both_dir = None
+
         cards = [
-            ("badge_nov1.png", 640, 360, "0x0F1C36",
+            ("badge_nov1.png", 640, 360, "0x0F1C36", False,
              ["drawbox=x=12:y=12:w=616:h=336:color=0x38B6FF@0.95:t=8",
               "drawbox=x=24:y=24:w=592:h=312:color=0x16294A@0.90:t=fill"],
              ["Style: Top,%s,110,&H0066E0FF,&H00FFFFFF,&H00081020,&H80000000,-1,0,0,0,100,100,2,0,1,6,2,8,24,24,42,1" % FAMILY,
               "Style: Bot,%s,54,&H00FFFFFF,&H00FFFFFF,&H00081020,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,24,24,52,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Top,,0,0,0,,NOV 1",
               "Dialogue: 1,0:00:00.00,0:00:05.00,Bot,,0,0,0,,फुकुओका · ३२ वर्ष"]),
-            ("badge_no_injury.png", 640, 240, "0x0B2418",
+            ("badge_no_injury.png", 640, 240, "0x0B2418", False,
              ["drawbox=x=10:y=10:w=620:h=220:color=0x22E588@0.95:t=8",
               "drawbox=x=20:y=20:w=600:h=200:color=0x113824@0.90:t=fill"],
              ["Style: Main,%s,74,&H0098FFD0,&H00FFFFFF,&H00071A10,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,5,24,24,0,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H0055FF88&}✓ {\\c&H00FFFFFF&}चोट लागेन"]),
-            ("badge_visa_danger.png", 640, 260, "0x24070D",
+            ("badge_visa_danger.png", 640, 260, "0x24070D", False,
              ["drawbox=x=10:y=10:w=620:h=240:color=0xFF283C@0.96:t=10",
               "drawbox=x=22:y=22:w=596:h=216:color=0x3D0A14@0.92:t=fill"],
              ["Style: Main,%s,78,&H00FFFFFF,&H00FFFFFF,&H00120408,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,24,24,0,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H0044D4FF&}! {\\c&H00FFFFFF&}भिसा खतरामा!"]),
-            ("badge_nov16.png", 512, 512, "0xF4EFE6",
+            ("badge_nov16.png", 512, 512, "0xF4EFE6", False,
              ["drawbox=x=0:y=0:w=512:h=136:color=0xC8242E@1.0:t=fill",
               "drawbox=x=10:y=10:w=492:h=492:color=0x221E26@0.95:t=8"],
              ["Style: Mo,%s,72,&H00FFFFFF,&H00FFFFFF,&H0048080E,&H00000000,-1,0,0,0,100,100,4,0,1,3,0,8,20,20,30,1" % FAMILY,
               "Style: Day,%s,220,&H00201C26,&H00FFFFFF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,2,20,20,66,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Mo,,0,0,0,,NOV",
               "Dialogue: 1,0:00:00.00,0:00:05.00,Day,,0,0,0,,16"]),
-            ("stamp_fukiso.png", 640, 360, "0x24070B",
-             ["drawbox=x=12:y=12:w=616:h=336:color=0xFF2834@0.98:t=12",
-              "drawbox=x=28:y=28:w=584:h=304:color=0x340810@0.92:t=fill"],
-             ["Style: JP,%s,124,&H003838FF,&H00FFFFFF,&H00FFFFFF,&H80000000,-1,0,0,0,100,100,8,0,1,5,2,8,20,20,26,1" % FAMILY,
-              "Style: NP,%s,54,&H0038E0FF,&H00FFFFFF,&H00120408,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,20,20,34,1" % FAMILY],
-             ["Dialogue: 1,0:00:00.00,0:00:05.00,JP,,0,0,0,,不起訴",
-              "Dialogue: 1,0:00:00.00,0:00:05.00,NP,,0,0,0,,मुद्दा नचलाउने!"]),
-            ("badge_majak.png", 512, 256, "0x1E162C",
+            ("badge_majak.png", 512, 256, "0x1E162C", False,
              ["drawbox=x=10:y=10:w=492:h=236:color=0xFFBE28@0.96:t=8",
               "drawbox=x=20:y=20:w=472:h=216:color=0x2B1E3E@0.90:t=fill"],
              ["Style: Main,%s,96,&H003CE2FF,&H00FFFFFF,&H00100818,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,20,20,0,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,मजाक?"]),
-            ("badge_count_10.png", 480, 220, "0x102826",
+            ("badge_count_10.png", 480, 220, "0x102826", False,
              ["drawbox=x=8:y=8:w=464:h=204:color=0x48E5C2@0.95:t=8",
               "drawbox=x=18:y=18:w=444:h=184:color=0x163834@0.92:t=fill"],
              ["Style: Main,%s,84,&H00FFFFFF,&H00FFFFFF,&H00081A18,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,5,20,20,0,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H00D4FF98&}१ → १०"]),
-            ("badge_qmark.png", 360, 360, "0x160A18",
+            ("badge_qmark.png", 360, 360, "0x160A18", False,
              ["drawbox=x=12:y=12:w=336:h=336:color=0xFF3448@0.96:t=10",
               "drawbox=x=24:y=24:w=312:h=312:color=0x260E22@0.92:t=fill"],
              ["Style: Main,%s,240,&H0038D8FF,&H00FFFFFF,&H00140610,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,5,10,10,0,1" % FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,?"]),
-            ("sign_prosecutor.png", 800, 220, "0xEAE4D6",
+            # Japanese CJK cards (only pre-rendered when Noto Sans CJK JP is installed; else numpy stroke fallback)
+            ("stamp_fukiso.png", 640, 360, "0x24070B", True,
+             ["drawbox=x=12:y=12:w=616:h=336:color=0xFF2834@0.98:t=12",
+              "drawbox=x=28:y=28:w=584:h=304:color=0x340810@0.92:t=fill"],
+             ["Style: JP,%s,124,&H003838FF,&H00FFFFFF,&H00FFFFFF,&H80000000,-1,0,0,0,100,100,8,0,1,5,2,8,20,20,26,1" % CJK_FAMILY,
+              "Style: NP,%s,54,&H0038E0FF,&H00FFFFFF,&H00120408,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,20,20,34,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,JP,,0,0,0,,不起訴",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,NP,,0,0,0,,मुद्दा नचलाउने!"]),
+            ("sign_prosecutor.png", 800, 220, "0xEAE4D6", True,
              ["drawbox=x=10:y=10:w=780:h=200:color=0x2B303E@0.95:t=8"],
-             ["Style: Main,%s,72,&H00262420,&H00FFFFFF,&H00F8F4EC,&H00000000,-1,0,0,0,100,100,4,0,1,2,0,5,20,20,0,1" % FAMILY],
+             ["Style: Main,%s,72,&H00262420,&H00FFFFFF,&H00F8F4EC,&H00000000,-1,0,0,0,100,100,4,0,1,2,0,5,20,20,0,1" % CJK_FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,福岡地方検察庁"]),
-            ("sign_keisatsusho.png", 640, 220, "0x1D2538",
+            ("sign_keisatsusho.png", 640, 220, "0x1D2538", True,
              ["drawbox=x=10:y=10:w=620:h=200:color=0xE2B84F@0.95:t=8"],
-             ["Style: Main,%s,84,&H0078D4FF,&H00FFFFFF,&H000C101C,&H80000000,-1,0,0,0,100,100,6,0,1,4,2,5,20,20,0,1" % FAMILY],
+             ["Style: Main,%s,84,&H0078D4FF,&H00FFFFFF,&H000C101C,&H80000000,-1,0,0,0,100,100,6,0,1,4,2,5,20,20,0,1" % CJK_FAMILY],
              ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,警察署"]),
+            ("zairyu_card.png", 640, 400, "0xE0EAF4", True,
+             ["drawbox=x=0:y=0:w=640:h=96:color=0x1475BC@1.0:t=fill",
+              "drawbox=x=0:y=96:w=640:h=16:color=0x2EC2B8@1.0:t=fill",
+              "drawbox=x=38:y=142:w=154:h=200:color=0xBCCCE0@1.0:t=fill",
+              "drawbox=x=78:y=170:w=74:h=74:color=0x475775@1.0:t=fill",
+              "drawbox=x=60:y=252:w=110:h=88:color=0x475775@1.0:t=fill",
+              "drawbox=x=230:y=158:w=260:h=28:color=0x3D4C66@1.0:t=fill",
+              "drawbox=x=230:y=208:w=330:h=24:color=0x576B8A@1.0:t=fill",
+              "drawbox=x=230:y=254:w=220:h=24:color=0x576B8A@1.0:t=fill",
+              "drawbox=x=496:y=268:w=98:h=72:color=0xE6B842@1.0:t=fill"],
+             ["Style: Head,%s,54,&H00FFFFFF,&H00FFFFFF,&H00201008,&H00000000,-1,0,0,0,100,100,4,0,1,2,0,7,26,26,18,1" % CJK_FAMILY,
+              "Style: Visa,%s,52,&H00FFFFFF,&H00FFFFFF,&H00201008,&H00000000,-1,0,0,0,100,100,4,0,1,2,0,9,26,26,18,1" % CJK_FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Head,,0,0,0,,在留カード",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,Visa,,0,0,0,,VISA"]),
+            ("sign_tomare.png", 320, 320, "0xDC1A24", True,
+             ["drawbox=x=12:y=12:w=296:h=296:color=0xFAFAFA@1.0:t=12",
+              "drawbox=x=26:y=26:w=268:h=268:color=0xDC1A24@1.0:t=fill"],
+             ["Style: Main,%s,84,&H00FFFFFF,&H00FFFFFF,&H00141020,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,5,10,10,0,1" % CJK_FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,止まれ"]),
+            ("sign_konbini.png", 256, 640, "0x0F1A2E", True,
+             ["drawbox=x=12:y=24:w=232:h=78:color=0x0FB8E0@1.0:t=fill",
+              "drawbox=x=12:y=102:w=232:h=62:color=0x1EC86B@1.0:t=fill",
+              "drawbox=x=12:y=164:w=232:h=48:color=0xF5731E@1.0:t=fill"],
+             ["Style: Top,%s,48,&H00FFFFFF,&H00FFFFFF,&H00081020,&H00000000,-1,0,0,0,100,100,2,0,1,2,0,8,10,10,40,1" % CJK_FAMILY,
+              "Style: Vert,%s,86,&H00FFFFFF,&H00FFFFFF,&H00081020,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,2,10,10,42,1" % CJK_FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Top,,0,0,0,,24H",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,Vert,,0,0,0,,コ\\Nン\\Nビ\\Nニ"]),
+            ("sign_ramen.png", 256, 640, "0x940F14", True,
+             ["drawbox=x=14:y=24:w=228:h=592:color=0xC81A1F@1.0:t=fill",
+              "drawbox=x=28:y=44:w=200:h=552:color=0x1F0A0C@1.0:t=fill"],
+             ["Style: Vert,%s,104,&H0073E0FF,&H00FFFFFF,&H00100408,&H00000000,-1,0,0,0,100,100,0,0,1,4,2,5,10,10,0,1" % CJK_FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Vert,,0,0,0,,ラ\\Nー\\Nメ\\Nン"]),
         ]
-        for fname, cw, ch, bg, boxes, styles, evs in cards:
-            _render_card_png(os.path.join(tex_dir, fname), cw, ch, bg, boxes, styles, evs)
+        for fname, cw, ch, bg, needs_cjk, boxes, styles, evs in cards:
+            if needs_cjk and not cjk_p:
+                continue
+            fdir_ov = both_dir if (needs_cjk and both_dir) else None
+            _render_card_png(os.path.join(tex_dir, fname), cw, ch, bg, boxes, styles, evs, fonts_dir_override=fdir_ov)
     except Exception as e:  # noqa: BLE001
         print("story cards pre-render skipped (using numpy fallbacks):", e)
 
@@ -733,6 +777,7 @@ def selftest(a):
     except FileNotFoundError as e:
         ok = False
         print("FONT MISSING:", e)
+    print("cjk font:", cjk_font_path() or "missing (apt-get install fonts-noto-cjk; using vector fallback)")
     filt = subprocess.run([FFMPEG, "-hide_banner", "-filters"], capture_output=True, text=True).stdout
     has_ass = re.search(r"\bass\s+V->V", filt) is not None
     print("ffmpeg:", FFMPEG, "| libass 'ass' filter:", has_ass)

@@ -826,9 +826,17 @@ def _build_hero_bays(scene, coll, tex_dir):
         return o
 
     # --- Bay 1 (-40): ECU black 5-finger hand gripping kitchen knife handle on counter + metallic glint
-    bay_box(-40.0, "#121018")
+    bay_box(-40.0, "#4E5870")
+    tile_mb = MeshBuilder()
+    tile_a, tile_b = LD.toon("#5D6882"), LD.toon("#3E465B")
+    for kz in range(4):
+        tile_mb.box((-40.0, 0.58, 1.12 + kz * 0.16), (1.64, 0.03, 0.13), tile_a if kz % 2 == 0 else tile_b, "set")
+    tile_o = _obj(tile_mb, "hero_knife_tiles", coll)
+    if hasattr(tile_o, "lineart"):
+        tile_o.lineart.usage = "EXCLUDE"
     _local_light(scene, "Hero_Knife_Key", "POINT", 95.0, "#FFF0D8", (-40.35, -0.55, 1.55), size=0.2)
     _local_light(scene, "Hero_Knife_Rim", "POINT", 70.0, "#88C8FF", (-39.55, -0.35, 1.35), size=0.2)
+    _local_light(scene, "Hero_Knife_BackRim", "POINT", 110.0, "#A6CEFF", (-39.95, 0.36, 1.42), size=0.35)
     kb = MeshBuilder()
     kb.box((-40.0, 0.10, 1.05), (1.5, 0.70, 0.06), LD.toon("#5C4332"), "set")          # counter top
     kb.box((-40.0, 0.02, 1.095), (0.48, 0.32, 0.024), LD.toon("#A87E52"), "set")       # cutting board
@@ -880,8 +888,9 @@ def _build_hero_bays(scene, coll, tex_dir):
     animated["hero_fukiso_card"] = fukiso_card
 
     # --- Bay 3 (-60): ECU prosecutor's black hand holding magnifying glass over 不起訴 case file
-    bay_box(-60.0, "#0D1018")
+    bay_box(-60.0, "#4A5268")
     _local_light(scene, "Hero_Mag_Key", "POINT", 90.0, "#FFEBD0", (-60.2, -0.55, 1.60), size=0.25)
+    _local_light(scene, "Hero_Mag_BackRim", "POINT", 85.0, "#B8D4FF", (-60.0, 0.36, 1.45), size=0.35)
     mb3 = MeshBuilder()
     mb3.box((-60.0, 0.08, 1.05), (1.5, 0.72, 0.06), LD.toon("#5C3D2B"), "set")
     mb3.box((-60.0, 0.02, 1.095), (0.48, 0.36, 0.020), LD.toon("#E8DEC8"), "set")
@@ -904,8 +913,9 @@ def _build_hero_bays(scene, coll, tex_dir):
     animated["hero_magnifier"] = mag_obj
 
     # --- Bay 4 (-70): ECU black hand grabbing purple jacket collar + grazing knife blade
-    bay_box(-70.0, "#140E1A")
+    bay_box(-70.0, "#4E5268")
     _local_light(scene, "Hero_Grab_Key", "POINT", 95.0, "#FFE4C8", (-70.25, -0.60, 1.50), size=0.25)
+    _local_light(scene, "Hero_Grab_BackRim", "POINT", 90.0, "#C4B8FF", (-70.0, 0.36, 1.45), size=0.35)
     jm = MeshBuilder()
     purple = LD.toon("#7B4B94")
     purple_d = LD.toon("#5D3572")

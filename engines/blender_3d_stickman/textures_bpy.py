@@ -356,7 +356,8 @@ BUILDERS = {
 
 
 def load_or_make(name, tex_dir=None):
-    """Return a packed Blender Image for `name`: load <tex_dir>/<name>.png if present, else generate in numpy."""
+    """Return a packed Blender Image for `name`: load <tex_dir>/<name>.png (pre-rendered via libass with Noto Sans
+    Devanagari / Noto Sans CJK JP) if present, else fall back to pure-numpy vector strokes."""
     import bpy
     existing = bpy.data.images.get("tex_" + name)
     if existing is not None:

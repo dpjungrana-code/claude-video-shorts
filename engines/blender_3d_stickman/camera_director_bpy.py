@@ -918,11 +918,11 @@ def mv_street_drone(d, sh, f, u):
 
 
 def mv_street_wide(d, sh, f, u):
-    """Elevated wide 3/4 Fukuoka night street shot: patrol car, 止まれ crosswalk, neon signs, 4-story apartment."""
+    """Elevated wide 3/4 Fukuoka night street shot: clear of foreground poles, framing patrol car + officer & man."""
     s = _e(u)
-    pos = Vector((-4.8 + 1.1 * s, -10.4 + 0.5 * s, 2.8 - 0.3 * s))
-    tgt = Vector((0.6, -5.1, 1.4))
-    return pos, tgt, 0.0, 24.0 + 3.0 * s
+    pos = Vector((-2.4 + 0.6 * s, -11.4 + 0.4 * s, 2.45 - 0.15 * s))
+    tgt = Vector((1.20, -5.30, 1.25))
+    return pos, tgt, 0.0, 20.5 + 1.5 * s
 
 
 def mv_street_patrol(d, sh, f, u):
