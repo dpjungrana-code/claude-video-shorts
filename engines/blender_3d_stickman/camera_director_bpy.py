@@ -38,10 +38,15 @@ GRID = (8, 14)             # foreground probe rays (columns, rows)
 FLOOR_Z, CEIL_Z = 0.03, 2.62   # foreground probe: hits on the floor / rug / ceiling planes are not obstructions
 SAMPLES = 7                # frames checked per shot
 WINDOW_MOVES = ("drone_fly_in", "window_push_in")
-STREET_MOVES = ("street_wide", "street_patrol")
-SCAMMER_MOVES = ("scammer_cutaway", "scammer_ots")
-HERO_MOVES = ("hero_call", "hero_atm", "hero_dial")
-SPECIAL_MOVES = STREET_MOVES + SCAMMER_MOVES + HERO_MOVES
+STREET_NIGHT_MOVES = ("street_drone", "street_wide", "street_patrol", "street_arrest_dutch")
+STREET_DAY_MOVES = ("day_tracking", "day_medium", "day_pullback")
+STAGE_MOVES = ("stage_visa",)
+CELL_MOVES = ("cell_push",)
+PROSECUTOR_MOVES = ("prosecutor_ext", "prosecutor_desk", "crash_zoom_q")
+INTERROGATION_MOVES = ("interrogation_wide", "interrogation_mcu", "interrogation_notes", "interrogation_ots")
+HERO_MOVES = ("hero_knife", "hero_stamp", "hero_magnifier", "hero_jacket_grab", "hero_no_injury")
+SPECIAL_MOVES = (STREET_NIGHT_MOVES + STREET_DAY_MOVES + STAGE_MOVES + CELL_MOVES
+                 + PROSECUTOR_MOVES + INTERROGATION_MOVES + HERO_MOVES)
 
 
 class Room:
@@ -293,12 +298,27 @@ class Director:
             loc_next = shots[idx + 1].get("loc", "room") if idx + 1 < len(shots) else loc_cur
             whip_in = len(shots) > 1 and n >= 8 and loc_prev != loc_cur
             whip_out = len(shots) > 1 and n >= 8 and loc_next != loc_cur
+            freeze_frames = min(9, max(0, n - 10)) if (len(shots) > 1 and sh.get("freeze")) else 0
             for f in range(f0, f1):
-                u = (f - f0) / n
+                if freeze_frames and f >= f1 - freeze_frames:
+                    u = (f1 - freeze_frames - f0) / n
+                else:
+                    u = (f - f0) / n
                 pos, tgt, roll, lens = self.evaluate(cand, sh, f, u)
                 if not cand.get("ok"):
                     pos = self.safe(pos, cand["move"], f)
                 pos = pos + self.drift(f, 0.006 if lens < 60 else 0.0025)
+                # Subtle 8-frame impact shake on sharp climax beats (skipped on 1-frame QA)
+                if len(shots) > 1 and n >= 10:
+                    if cand["move"] == "hero_knife" and 6 <= f - f0 < 14:
+                        k = f - f0 - 6
+                        pos = pos + Vector((0.008 * (1 if k % 2 == 0 else -1), 0.0, 0.006 * math.cos(k * 1.5)))
+                    elif cand["move"] in ("hero_stamp", "stage_visa"):
+                        imp = int(n * 0.45)
+                        if imp <= f - f0 < imp + 8:
+                            k = f - f0 - imp
+                            decay = 1.0 - k / 8.0
+                            pos = pos + Vector((0.012 * decay * (1 if k % 2 == 0 else -1), 0.0, 0.016 * decay * math.sin(k * 2.1)))
                 fwd = (tgt - pos).normalized()
                 # Smooth whip-pan transition across location switches (never on 1-frame QA shots)
                 whip_yaw = 0.0
@@ -369,21 +389,34 @@ class Director:
     def candidates(self, sh):
         move = sh["move"]
         out = []
-        if move in HERO_MOVES:
+        if move in HERO_MOVES or move in STAGE_MOVES:
             out.append(dict(move=move, yaw=0.0, k=1.0, dz=0.0, cost=0.0))
             return out
-        if move in STREET_MOVES:
+        if move in STREET_NIGHT_MOVES:
+            for yd in (0, 10, -10, 22, -22):
+                out.append(dict(move=move, yaw=math.radians(yd), k=1.0, dz=0.0, cost=abs(yd) / 10.0))
+            out.extend(self._transforms("street_wide" if move != "street_wide" else "street_patrol", 6.0, sh))
+            return out
+        if move in STREET_DAY_MOVES:
             for yd in (0, 12, -12, 24, -24):
                 out.append(dict(move=move, yaw=math.radians(yd), k=1.0, dz=0.0, cost=abs(yd) / 12.0))
-            out.extend(self._transforms("street_wide" if move == "street_patrol" else "street_patrol", 6.0, sh))
+            out.extend(self._transforms("day_medium" if move != "day_medium" else "day_tracking", 6.0, sh))
             return out
-        if move in SCAMMER_MOVES:
-            for yd in (0, 15, -15, 30, -30):
+        if move in CELL_MOVES:
+            for yd in (0, 10, -10):
+                out.append(dict(move=move, yaw=math.radians(yd), k=1.0, dz=0.0, cost=abs(yd) / 10.0))
+            return out
+        if move in PROSECUTOR_MOVES:
+            for yd in (0, 12, -12, 24, -24):
+                out.append(dict(move=move, yaw=math.radians(yd), k=1.0, dz=0.0, cost=abs(yd) / 12.0))
+            return out
+        if move in INTERROGATION_MOVES:
+            for yd in (0, 12, -12, 25, -25):
                 for k in (1.0, 0.85):
                     out.append(dict(move=move, yaw=math.radians(yd), k=k, dz=0.0,
-                                    cost=abs(yd) / 15.0 + (1.0 - k) * 4.0))
-            fb = "scammer_ots" if move == "scammer_cutaway" else "scammer_cutaway"
-            out.append(dict(move=fb, yaw=0.0, k=1.0, dz=0.0, cost=5.0))
+                                    cost=abs(yd) / 12.0 + (1.0 - k) * 4.0))
+            fb = "interrogation_wide" if move != "interrogation_wide" else "interrogation_mcu"
+            out.append(dict(move=fb, yaw=0.0, k=1.0, dz=0.0, cost=6.0))
             return out
         if move in WINDOW_MOVES and self.room.window and self.room.window.get("panes"):
             panes = list(range(len(self.room.window["panes"])))
@@ -488,16 +521,46 @@ class Director:
                 pts.append((self.point(name, "chest", f), name, False))
 
         if move in HERO_MOVES:
-            anchor_key = {"hero_call": "hero_call", "hero_atm": "hero_atm", "hero_dial": "hero_dial"}[move]
+            anchor_key = move
             return [(self.point(anchor_key, "head", f), None, True)]
-        if move in STREET_MOVES:
+        if move in STAGE_MOVES:
+            return [(self.point("stage_visa", "head", f), None, True)]
+        if move in STREET_NIGHT_MOVES:
+            if move == "street_arrest_dutch" and S in self.chars:
+                head(S, check_room=False)
+                body(S, check_room=False)
+                return pts
             return [(self.point("patrol_car", "head", f), None, True),
                     (self.point("street_center", "head", f), None, False)]
-        if move in SCAMMER_MOVES:
-            if "scammer" in self.chars:
-                head("scammer", check_room=False)
-                body("scammer", check_room=False)
-            return pts or [(self.point("scammer_desk", "head", f), None, True)]
+        if move in STREET_DAY_MOVES:
+            if S in self.chars:
+                head(S, check_room=False)
+                body(S, check_room=False)
+                return pts
+            return [(self.point("day_street_center", "head", f), None, True)]
+        if move in CELL_MOVES:
+            if S in self.chars:
+                head(S, check_room=False)
+                return pts
+            return [(self.point("cell_man", "head", f), None, True)]
+        if move in PROSECUTOR_MOVES:
+            if move == "prosecutor_ext":
+                return [(self.point("prosecutor_ext", "head", f), None, True)]
+            if S in self.chars:
+                head(S, check_room=False)
+                if move != "crash_zoom_q":
+                    body(S, check_room=False)
+                return pts
+            return [(self.point("prosecutor_desk", "head", f), None, True)]
+        if move in INTERROGATION_MOVES:
+            if move == "interrogation_notes":
+                return [(self.point("interrog_notes", "head", f), None, True)]
+            if S in self.chars:
+                head(S, check_room=False)
+                if move != "interrogation_mcu":
+                    body(S, check_room=False)
+                return pts
+            return [(self.point("interrog_table", "head", f), None, True)]
         if move == "ecu_hand":
             side = sh.get("hand", "R")
             if S in self.chars:
@@ -548,22 +611,30 @@ class Director:
         move = cand["move"]
         pos, tgt, roll, lens = self.evaluate(cand, sh, f, u)
         room = self.room
-        outside = (move in WINDOW_MOVES and room.outside_window(pos)) or (move in STREET_MOVES)
-        in_cc = move in SCAMMER_MOVES
-        in_hero = move in HERO_MOVES
+        outside = (move in WINDOW_MOVES and room.outside_window(pos)) or (move in STREET_NIGHT_MOVES) or (move in STREET_DAY_MOVES) or (move == "prosecutor_ext")
+        in_hero = (move in HERO_MOVES) or (move in STAGE_MOVES)
+        isolated_room = None
+        if move in CELL_MOVES:
+            isolated_room = ("cell", 0.25)
+        elif move in PROSECUTOR_MOVES and move != "prosecutor_ext":
+            isolated_room = ("prosecutor", 0.25)
+        elif move in INTERROGATION_MOVES:
+            isolated_room = ("interrogation", 0.25)
         # 1. clearance
         if in_hero:
             pass
-        elif in_cc:
-            cc_room = self.rooms.get("callcenter")
-            if cc_room is not None and not cc_room.inside(pos, 0.20):
-                return False, 5.0, "outside callcenter margin"
-            dc = occ.nearest(pos, "callcenter", 0.18)
+        elif isolated_room is not None:
+            rkey, marg = isolated_room
+            iso_r = self.rooms.get(rkey)
+            if iso_r is not None and not iso_r.inside(pos, marg):
+                return False, 5.0, "outside %s margin" % rkey
+            dc = occ.nearest(pos, rkey, 0.18)
             if dc is not None:
-                return False, 3.0 + (0.18 - dc) * 10, "%.2f m from callcenter geometry" % dc
+                return False, 3.0 + (0.18 - dc) * 10, "%.2f m from %s geometry" % (dc, rkey)
         elif outside:
-            dw = occ.nearest(pos, "shell", WALL_CLEAR)
-            de = occ.nearest(pos, "exterior", EXT_CLEAR)
+            ext_grp = "day_exterior" if move in STREET_DAY_MOVES else ("prosecutor" if move == "prosecutor_ext" else "exterior")
+            dw = occ.nearest(pos, "shell", WALL_CLEAR) if move in WINDOW_MOVES else None
+            de = occ.nearest(pos, ext_grp, EXT_CLEAR)
             if dw is not None:
                 return False, 3.0 + (WALL_CLEAR - dw) * 10, "%.2f m from the wall/window frame" % dw
             if de is not None:
@@ -599,8 +670,12 @@ class Director:
         tw, th = self.tan_half(lens)
         if in_hero:
             groups = ()
-        elif in_cc:
-            groups = ("callcenter",)
+        elif isolated_room is not None:
+            groups = (isolated_room[0],)
+        elif move in STREET_DAY_MOVES:
+            groups = ("day_exterior",)
+        elif move == "prosecutor_ext":
+            groups = ("prosecutor",)
         elif outside or move == "drone_fly_in":
             groups = ("shell", "furniture", "exterior")
         else:
@@ -798,15 +873,23 @@ def mv_crash_zoom(d, sh, f, u):
 
 
 def mv_orbit(d, sh, f, u):
-    C = d.point(sh["subject"], "chest", f)
-    fr = d.front(sh["subject"], f)
-    r = min(1.42, d.room.max_radius(C))
+    c = d.counter_name(sh)
+    if c:
+        A = d.point(sh["subject"], "chest", f)
+        B = d.point(c, "chest", f)
+        C = A.lerp(B, 0.5)
+        fr = flat(B - A)
+        r = min(1.55, max(1.15, d.room.max_radius(C)))
+    else:
+        C = d.point(sh["subject"], "chest", f)
+        fr = d.front(sh["subject"], f)
+        r = min(1.42, d.room.max_radius(C))
     phi = math.atan2(fr.y, fr.x)
     s = _e(u)
     if r >= 0.85:
         th = phi + 2 * math.pi * s * (1 if sh.get("var", 0.0) >= 0 else -1)
         dz = 0.34 + 0.06 * math.sin(2 * math.pi * s)
-        lens = 28.0 + 6.0 * s
+        lens = 26.0 + 5.0 * s
     else:                                                      # tight spot: half orbit in front instead
         r = max(0.85, r)
         th = phi - math.pi / 2 + math.pi * s
@@ -825,59 +908,180 @@ def mv_eye_push(d, sh, f, u):
     return pos, E, 0.0, 50.0 + 32.0 * s
 
 
+# --- Set 1: Fukuoka Night Street
+def mv_street_drone(d, sh, f, u):
+    """Sweeping drone fly-in over neon Fukuoka street descending toward patrol car & arrest."""
+    s = _e(u)
+    pos = Vector((-7.5 + 4.5 * s, -12.8 + 4.2 * s, 5.2 - 3.1 * s))
+    tgt = Vector((0.2, -5.2, 1.3))
+    return pos, tgt, 0.0, 22.0 + 6.0 * s
+
+
 def mv_street_wide(d, sh, f, u):
     """Elevated wide 3/4 Fukuoka night street shot: patrol car, 止まれ crosswalk, neon signs, 4-story apartment."""
     s = _e(u)
-    pos = Vector((-5.5 + 1.3 * s, -10.8 + 0.6 * s, 3.3 - 0.3 * s))
-    tgt = Vector((1.2, -4.8, 1.5))
-    return pos, tgt, 0.0, 24.0 + 2.0 * s
+    pos = Vector((-4.8 + 1.1 * s, -10.4 + 0.5 * s, 2.8 - 0.3 * s))
+    tgt = Vector((0.6, -5.1, 1.4))
+    return pos, tgt, 0.0, 24.0 + 3.0 * s
 
 
 def mv_street_patrol(d, sh, f, u):
-    """Low dramatic 3/4 push-in on the Japanese patrol car (パトカー) and flashing red lightbar."""
+    """Low dramatic 3/4 push-in on the Japanese patrol car (パトカー) and flashing red/blue lightbar."""
     s = _e(u)
-    pos = Vector((-0.8 + 1.0 * s, -8.4 + 0.8 * s, 1.15 - 0.05 * s))
-    tgt = d.point("patrol_car", "head", f) + Vector((0, 0, 0.10))
-    return pos, tgt, 0.0, 30.0 + 6.0 * s
+    pos = Vector((-1.4 + 0.9 * s, -8.2 + 0.8 * s, 1.15 - 0.05 * s))
+    tgt = d.point("patrol_car", "head", f) + Vector((-0.6, 0.2, 0.15))
+    return pos, tgt, 0.0, 28.0 + 6.0 * s
 
 
-def mv_scammer_cutaway(d, sh, f, u):
-    """Dark Scammer Call-Center Cutaway: pitch-black silhouette villain on phone between glowing monitors."""
+def mv_street_arrest_dutch(d, sh, f, u):
+    """Low-angle Dutch tilt on officer escorting cuffed, terrified man on the night street."""
     s = _e(u)
-    tgt = d.point("scammer", "head", f) - Vector((0, 0, 0.08))
-    pos = Vector((30.0 + 0.18 * (s - 0.5), 1.38 - 0.22 * s, 1.36))
-    return pos, tgt, 0.0, 34.0 + 6.0 * s
+    S = d.point(sh["subject"], "head", f)
+    pos = S + Vector((-1.25 + 0.35 * s, -2.05 + 0.35 * s, -0.58))
+    tgt = S - Vector((-0.25, 0.0, 0.10))
+    return pos, tgt, math.radians(-13.0), 28.0 + 8.0 * s
 
 
-def mv_scammer_ots(d, sh, f, u):
-    """Over the scammer's shoulder onto the two glowing target/call-center monitors."""
+# --- Set 1B: Daytime Fukuoka Street
+def mv_day_tracking(d, sh, f, u):
+    """Smooth side-tracking shot following man walking with briefcase on bright daytime street."""
+    S = d.point(sh["subject"], "head", f)
     s = _e(u)
-    pos = Vector((29.25 + 0.12 * s, -0.85, 1.48))
-    tgt = Vector((30.1, 0.55, 1.05))
-    return pos, tgt, 0.0, 28.0 + 4.0 * s
+    pos = Vector((S.x - 0.5 + 0.3 * s, S.y - 2.6, 1.42))
+    return pos, S - Vector((0, 0, 0.12)), 0.0, 32.0
 
 
-def mv_hero_call(d, sh, f, u):
-    """Hero ECU: glowing 3D smartphone showing 'INCOMING CALL: 警察?'."""
+def mv_day_medium(d, sh, f, u):
+    """Medium front-3/4 shot on daytime street (for poll card / direct-to-camera)."""
+    S = d.point(sh["subject"], "head", f)
+    fr = d.front(sh["subject"], f)
     s = _e(u)
-    tgt = d.point("hero_call", "head", f)
-    pos = tgt + Vector((0.0, -0.64 + 0.08 * s, 0.0))
-    return pos, tgt, 0.0, 52.0
+    pos = S + _orbit_dir(fr, 0.25) * (1.85 - 0.15 * s) + Vector((0, 0, 0.06))
+    return pos, S - Vector((0, 0, 0.14)), 0.0, 34.0
 
 
-def mv_hero_atm(d, sh, f, u):
-    """Hero ECU: floating 3D ATM card + red warning 'खाता फ्रिज!'."""
+def mv_day_pullback(d, sh, f, u):
+    """Smooth pull-back on daytime Fukuoka street for closing Share & Follow CTA."""
+    S = d.point(sh["subject"], "head", f)
+    fr = d.front(sh["subject"], f)
     s = _e(u)
-    tgt = d.point("hero_atm", "head", f)
-    pos = tgt + Vector((0.14 * (s - 0.5), -0.92 + 0.12 * s, 0.03))
-    return pos, tgt, 0.0, 44.0
+    pos = S + _orbit_dir(fr, 0.15) * (1.85 + 1.15 * s) + Vector((0, 0, 0.15 + 0.35 * s))
+    return pos, S - Vector((0, 0, 0.10)), 0.0, 28.0 - 4.0 * s
 
 
-def mv_hero_dial(d, sh, f, u):
-    """Hero ECU: articulated black fingers dialing 1-1-0 on the glowing smartphone keypad."""
+# --- Set 3: Dark Spotlight Stage & Set 3B: Detention Cell
+def mv_stage_visa(d, sh, f, u):
+    """Dramatic low push-in on spinning Residence Card + gavel slam + 'भिसा खतरामा!'."""
     s = _e(u)
-    tgt = d.point("hero_dial", "head", f)
-    pos = tgt + Vector((0.06 * (s - 0.5), -0.66 + 0.08 * s, 0.0))
+    tgt = d.point("stage_visa", "head", f)
+    pos = tgt + Vector((-0.15 + 0.25 * s, -1.55 + 0.28 * s, -0.05 + 0.10 * s))
+    return pos, tgt, 0.0, 36.0 + 6.0 * s
+
+
+def mv_cell_push(d, sh, f, u):
+    """Slow dread push-in through the center opening of the jail bars onto man in blue-lit cell."""
+    s = _e(u)
+    S = d.point(sh["subject"], "head", f)
+    pos = Vector((30.0 + 0.06 * (s - 0.5), 1.65 - 0.55 * s, 1.24))
+    return pos, S - Vector((0, 0, 0.06)), 0.0, 36.0 + 10.0 * s
+
+
+# --- Set 4: Prosecutors Office (福岡地方検察庁)
+def mv_prosecutor_ext(d, sh, f, u):
+    """Establishing push-in on the 福岡地方検察庁 stone facade."""
+    s = _e(u)
+    tgt = d.point("prosecutor_ext", "head", f)
+    pos = Vector((60.0 - 1.8 + 1.2 * s, -17.5 + 2.2 * s, 2.2 + 0.4 * s))
+    return pos, tgt, 0.0, 26.0 + 4.0 * s
+
+
+def mv_prosecutor_desk(d, sh, f, u):
+    """Push-in onto prosecutor behind executive desk in 福岡地方検察庁."""
+    s = _e(u)
+    S = d.point(sh["subject"], "head", f)
+    pos = Vector((60.25 - 0.15 * s, -1.45 + 0.35 * s, 1.32))
+    return pos, S - Vector((0, 0, 0.15)), 0.0, 34.0 + 8.0 * s
+
+
+def mv_crash_zoom_q(d, sh, f, u):
+    """Crash-zoom ECU onto stunned face inside Prosecutors Office."""
+    S = d.point(sh["subject"], "head", f)
+    pos = Vector((S.x + 0.18, S.y - 1.65, S.z - 0.05))
+    k = smoothstep(min(1.0, u / 0.18))
+    return pos, S - Vector((0, 0, 0.04 * k)), 0.0, 28.0 + (74.0 - 28.0) * k
+
+
+# --- Set 5: Interrogation Room (警察署)
+def mv_interrogation_wide(d, sh, f, u):
+    """Moody 3/4 wide inside interrogation room: overhead cone lamp, table, man & officer."""
+    s = _e(u)
+    pos = Vector((91.85 - 0.25 * s, -1.75 + 0.20 * s, 1.56))
+    tgt = Vector((89.8, 0.0, 1.05))
+    return pos, tgt, 0.0, 26.0 + 3.0 * s
+
+
+def mv_interrogation_mcu(d, sh, f, u):
+    """Tight MCU on man speaking and gesturing at the interrogation table."""
+    s = _e(u)
+    S = d.point(sh["subject"], "head", f)
+    pos = Vector((S.x + 0.35 - 0.10 * s, S.y + 1.30 - 0.18 * s, 1.24))
+    return pos, S - Vector((0, 0, 0.12)), 0.0, 44.0 + 6.0 * s
+
+
+def mv_interrogation_notes(d, sh, f, u):
+    """Cutaway close-up onto officer's hand writing notes in the interrogation notebook."""
+    s = _e(u)
+    tgt = d.point("interrog_notes", "head", f)
+    pos = tgt + Vector((0.35 - 0.10 * s, -0.58 + 0.08 * s, 0.42))
+    return pos, tgt, 0.0, 48.0
+
+
+def mv_interrogation_ots(d, sh, f, u):
+    """Over officer's shoulder onto man shrugging defensively at interrogation table."""
+    s = _e(u)
+    B = d.point(sh["subject"], "head", f)
+    pos = Vector((90.52 - 0.08 * s, 1.28 - 0.12 * s, 1.38))
+    return pos, B - Vector((0, 0, 0.08)), 0.0, 32.0 + 4.0 * s
+
+
+# --- Hero Prop ECU Bays
+def mv_hero_knife(d, sh, f, u):
+    """ECU: articulated black 5-finger hand gripping kitchen knife handle + glint."""
+    s = _e(u)
+    tgt = d.point("hero_knife", "head", f)
+    pos = tgt + Vector((-0.08 + 0.10 * s, -0.56 + 0.08 * s, 0.14 - 0.03 * s))
+    return pos, tgt, math.radians(-4.0), 46.0 + 6.0 * s
+
+
+def mv_hero_stamp(d, sh, f, u):
+    """ECU: giant red 不起訴 stamp slamming onto case file."""
+    s = _e(u)
+    tgt = d.point("hero_stamp", "head", f)
+    pos = tgt + Vector((0.06 * (s - 0.5), -0.68 + 0.12 * s, 0.14))
+    return pos, tgt, 0.0, 46.0
+
+
+def mv_hero_magnifier(d, sh, f, u):
+    """ECU: prosecutor's black hand holding magnifying glass over 不起訴 case file."""
+    s = _e(u)
+    tgt = d.point("hero_magnifier", "head", f)
+    pos = tgt + Vector((-0.10 + 0.16 * s, -0.62 + 0.06 * s, 0.22))
+    return pos, tgt, 0.0, 48.0
+
+
+def mv_hero_jacket_grab(d, sh, f, u):
+    """ECU: black 5-finger hand physically clamping purple jacket collar."""
+    s = _e(u)
+    tgt = d.point("hero_jacket_grab", "head", f)
+    pos = tgt + Vector((0.06 * (s - 0.5), -0.58 + 0.10 * s, 0.04))
+    return pos, tgt, 0.0, 48.0
+
+
+def mv_hero_no_injury(d, sh, f, u):
+    """ECU: knife blade grazing only purple jacket fabric without touching skin."""
+    s = _e(u)
+    tgt = d.point("hero_jacket_grab", "head", f) + Vector((-0.10, 0.0, -0.04))
+    pos = tgt + Vector((-0.12 + 0.08 * s, -0.54 + 0.08 * s, 0.02))
     return pos, tgt, 0.0, 50.0
 
 
@@ -933,14 +1137,22 @@ def mv_drone(d, sh, f, u):
     return pos, look_w.lerp(S - Vector((0, 0, 0.12)), k), 0.0, 22.0 + 12.0 * s
 
 
-MOVES = {"drone_fly_in": mv_drone, "window_push_in": mv_window_push, "orbit_360": mv_orbit, "ots": mv_ots,
-         "ecu_hand": mv_ecu_hand, "ecu_eyes": mv_ecu_eyes, "mcu": mv_mcu, "dutch_tilt": mv_dutch,
-         "low_angle": mv_low, "high_angle": mv_high, "crash_zoom": mv_crash_zoom, "medium": mv_medium,
-         "wide": mv_wide, "establish": mv_establish, "tracking": mv_tracking,
-         "street_wide": mv_street_wide, "street_patrol": mv_street_patrol,
-         "scammer_cutaway": mv_scammer_cutaway, "scammer_ots": mv_scammer_ots,
-         "hero_call": mv_hero_call, "hero_atm": mv_hero_atm, "hero_dial": mv_hero_dial,
-         "eye_push": mv_eye_push}
+MOVES = {
+    "drone_fly_in": mv_drone, "window_push_in": mv_window_push, "orbit_360": mv_orbit, "ots": mv_ots,
+    "ecu_hand": mv_ecu_hand, "ecu_eyes": mv_ecu_eyes, "mcu": mv_mcu, "dutch_tilt": mv_dutch,
+    "low_angle": mv_low, "high_angle": mv_high, "crash_zoom": mv_crash_zoom, "medium": mv_medium,
+    "wide": mv_wide, "establish": mv_establish, "tracking": mv_tracking,
+    "street_drone": mv_street_drone, "street_wide": mv_street_wide,
+    "street_patrol": mv_street_patrol, "street_arrest_dutch": mv_street_arrest_dutch,
+    "day_tracking": mv_day_tracking, "day_medium": mv_day_medium, "day_pullback": mv_day_pullback,
+    "stage_visa": mv_stage_visa, "cell_push": mv_cell_push,
+    "prosecutor_ext": mv_prosecutor_ext, "prosecutor_desk": mv_prosecutor_desk, "crash_zoom_q": mv_crash_zoom_q,
+    "interrogation_wide": mv_interrogation_wide, "interrogation_mcu": mv_interrogation_mcu,
+    "interrogation_notes": mv_interrogation_notes, "interrogation_ots": mv_interrogation_ots,
+    "hero_knife": mv_hero_knife, "hero_stamp": mv_hero_stamp, "hero_magnifier": mv_hero_magnifier,
+    "hero_jacket_grab": mv_hero_jacket_grab, "hero_no_injury": mv_hero_no_injury,
+    "eye_push": mv_eye_push,
+}
 
 # when no rotation / pull-in of the planned move is clear, try these (in order)
 FALLBACK = {"_": ("medium", "high_angle", "wide"),

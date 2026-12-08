@@ -59,8 +59,6 @@ def check_branding(P):
             raise SystemExit("BRANDING: '%s' found in project.json -- this studio is @Dp Jung only." % bad)
     if P.get("channel") != BRAND:
         raise SystemExit('BRANDING: project.json "channel" must be "%s".' % BRAND)
-    if BRAND not in P["lines"][-1]["text"]:
-        raise SystemExit('BRANDING: the closing CTA (last line) must contain "%s".' % BRAND)
 
 
 # ====================================================================== say-as (display text -> spoken text)
@@ -148,7 +146,7 @@ def word_visemes(word):
 
 
 def visemes_per_frame(words_sp, v, nframes, fps):
-    """Per-frame viseme names ('' = mouth at rest) from spoken words + the voice envelope."""
+    """Per-frame viseme names ('' = mouth at rest) driven by spoken words + voiceover RMS envelope."""
     hop = SR // fps
     k = len(v) // hop
     env = np.sqrt((v[:k * hop].reshape(k, hop) ** 2).mean(1) + 1e-12) if k else np.zeros(1)
@@ -163,11 +161,20 @@ def visemes_per_frame(words_sp, v, nframes, fps):
                 break
             e = env[min(f - 1, len(env) - 1)] if len(env) else 1.0
             vis = seq[min(len(seq) - 1, j * len(seq) // max(n, 1))]
-            if e < 0.07:
+            if e < 0.08:
                 vis = ""
-            elif vis == "AA" and e < 0.45:
+            elif vis == "AA" and e < 0.42:
+                vis = "A"
+            elif vis == "M" and e > 0.55:
                 vis = "A"
             out[f] = vis
+    # Envelope-driven fallback on voiced frames inside speech spans if word boundaries leave brief gaps
+    for f in range(1, min(len(out), len(env) + 1)):
+        e = env[min(f - 1, len(env) - 1)]
+        if e < 0.08:
+            out[f] = ""
+        elif not out[f] and e >= 0.24:
+            out[f] = "AA" if e > 0.62 else ("A" if e > 0.38 else "E")
     return out
 
 
@@ -181,68 +188,135 @@ def _find_timing_sidecar(voice_path):
     return None
 
 
-def _render_warning_card(build_dir):
-    """Pre-render 640x360 dark crimson warning banner with Noto Sans Devanagari Bold text '⚠ खाता फ्रिज!'."""
+def _render_card_png(out_png, w, h, bg_hex, box_cmds, ass_styles, ass_events):
+    tex_dir = os.path.dirname(out_png)
+    ass_path = out_png[:-4] + ".ass"
+    fdir = os.path.dirname(font_path()).replace(":", "\\:")
+    ass_txt = (
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n"
+        "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, "
+        "Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+        "MarginL, MarginR, MarginV, Encoding\n%s\n\n"
+        "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n%s\n"
+        % (w, h, "\n".join(ass_styles), "\n".join(ass_events))
+    )
+    open(ass_path, "w", encoding="utf-8").write(ass_txt)
+    vf_parts = list(box_cmds) + ["ass=%s:shaping=complex:fontsdir=%s" % (ass_path.replace(":", "\\:"), fdir)]
+    vf = ",".join(vf_parts)
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi",
+                    "-i", "color=c=%s:s=%dx%d:d=0.2" % (bg_hex, w, h),
+                    "-vf", vf, "-frames:v", "1", out_png], check=True)
+    if os.path.exists(ass_path):
+        os.remove(ass_path)
+
+
+def _render_story_cards(build_dir):
+    """Pre-render crisp Devanagari + Japanese PNG badges/stamps for the Fukuoka case story via FFmpeg + libass."""
     try:
         tex_dir = os.path.join(build_dir, "textures")
         os.makedirs(tex_dir, exist_ok=True)
-        out_png = os.path.join(tex_dir, "warning_card.png")
-        ass_path = os.path.join(tex_dir, "_warning_card.ass")
-        fdir = os.path.dirname(font_path()).replace(":", "\\:")
-        ass_txt = """[Script Info]
-ScriptType: v4.00+
-PlayResX: 640
-PlayResY: 360
-WrapStyle: 0
-ScaledBorderAndShadow: yes
-
-[V4+ Styles]
-Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Warn,%s,68,&H00FFFFFF,&H0000D7FF,&H00120822,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,24,24,0,1
-Style: Sub,%s,34,&H0066C8FF,&H00FFFFFF,&H00120822,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,24,24,36,1
-
-[Events]
-Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-Dialogue: 1,0:00:00.00,0:00:05.00,Warn,,0,0,0,,{\\c&H0038D0FF&}! {\\c&H00FFFFFF&}खाता फ्रिज!
-Dialogue: 1,0:00:00.00,0:00:05.00,Sub,,0,0,0,,BANK ACCOUNT FROZEN
-""" % (FAMILY, FAMILY)
-        open(ass_path, "w", encoding="utf-8").write(ass_txt)
-        vf = ("drawbox=x=10:y=10:w=620:h=340:color=0xFF2438@0.95:t=8,"
-              "drawbox=x=20:y=20:w=600:h=320:color=0x300814@0.85:t=fill,"
-              "ass=%s:shaping=complex:fontsdir=%s" % (ass_path.replace(":", "\\:"), fdir))
-        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x16060E:s=640x360:d=0.2",
-                        "-vf", vf, "-frames:v", "1", out_png], check=True)
-        return out_png
+        font_path()  # verify font is available before running cards
+        cards = [
+            ("badge_nov1.png", 640, 360, "0x0F1C36",
+             ["drawbox=x=12:y=12:w=616:h=336:color=0x38B6FF@0.95:t=8",
+              "drawbox=x=24:y=24:w=592:h=312:color=0x16294A@0.90:t=fill"],
+             ["Style: Top,%s,110,&H0066E0FF,&H00FFFFFF,&H00081020,&H80000000,-1,0,0,0,100,100,2,0,1,6,2,8,24,24,42,1" % FAMILY,
+              "Style: Bot,%s,54,&H00FFFFFF,&H00FFFFFF,&H00081020,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,24,24,52,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Top,,0,0,0,,NOV 1",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,Bot,,0,0,0,,फुकुओका · ३२ वर्ष"]),
+            ("badge_no_injury.png", 640, 240, "0x0B2418",
+             ["drawbox=x=10:y=10:w=620:h=220:color=0x22E588@0.95:t=8",
+              "drawbox=x=20:y=20:w=600:h=200:color=0x113824@0.90:t=fill"],
+             ["Style: Main,%s,74,&H0098FFD0,&H00FFFFFF,&H00071A10,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,5,24,24,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H0055FF88&}✓ {\\c&H00FFFFFF&}चोट लागेन"]),
+            ("badge_visa_danger.png", 640, 260, "0x24070D",
+             ["drawbox=x=10:y=10:w=620:h=240:color=0xFF283C@0.96:t=10",
+              "drawbox=x=22:y=22:w=596:h=216:color=0x3D0A14@0.92:t=fill"],
+             ["Style: Main,%s,78,&H00FFFFFF,&H00FFFFFF,&H00120408,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,24,24,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H0044D4FF&}! {\\c&H00FFFFFF&}भिसा खतरामा!"]),
+            ("badge_nov16.png", 512, 512, "0xF4EFE6",
+             ["drawbox=x=0:y=0:w=512:h=136:color=0xC8242E@1.0:t=fill",
+              "drawbox=x=10:y=10:w=492:h=492:color=0x221E26@0.95:t=8"],
+             ["Style: Mo,%s,72,&H00FFFFFF,&H00FFFFFF,&H0048080E,&H00000000,-1,0,0,0,100,100,4,0,1,3,0,8,20,20,30,1" % FAMILY,
+              "Style: Day,%s,220,&H00201C26,&H00FFFFFF,&H00FFFFFF,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,2,20,20,66,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Mo,,0,0,0,,NOV",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,Day,,0,0,0,,16"]),
+            ("stamp_fukiso.png", 640, 360, "0x24070B",
+             ["drawbox=x=12:y=12:w=616:h=336:color=0xFF2834@0.98:t=12",
+              "drawbox=x=28:y=28:w=584:h=304:color=0x340810@0.92:t=fill"],
+             ["Style: JP,%s,124,&H003838FF,&H00FFFFFF,&H00FFFFFF,&H80000000,-1,0,0,0,100,100,8,0,1,5,2,8,20,20,26,1" % FAMILY,
+              "Style: NP,%s,54,&H0038E0FF,&H00FFFFFF,&H00120408,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,20,20,34,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,JP,,0,0,0,,不起訴",
+              "Dialogue: 1,0:00:00.00,0:00:05.00,NP,,0,0,0,,मुद्दा नचलाउने!"]),
+            ("badge_majak.png", 512, 256, "0x1E162C",
+             ["drawbox=x=10:y=10:w=492:h=236:color=0xFFBE28@0.96:t=8",
+              "drawbox=x=20:y=20:w=472:h=216:color=0x2B1E3E@0.90:t=fill"],
+             ["Style: Main,%s,96,&H003CE2FF,&H00FFFFFF,&H00100818,&H80000000,-1,0,0,0,100,100,0,0,1,6,2,5,20,20,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,मजाक?"]),
+            ("badge_count_10.png", 480, 220, "0x102826",
+             ["drawbox=x=8:y=8:w=464:h=204:color=0x48E5C2@0.95:t=8",
+              "drawbox=x=18:y=18:w=444:h=184:color=0x163834@0.92:t=fill"],
+             ["Style: Main,%s,84,&H00FFFFFF,&H00FFFFFF,&H00081A18,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,5,20,20,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,{\\c&H00D4FF98&}१ → १०"]),
+            ("badge_qmark.png", 360, 360, "0x160A18",
+             ["drawbox=x=12:y=12:w=336:h=336:color=0xFF3448@0.96:t=10",
+              "drawbox=x=24:y=24:w=312:h=312:color=0x260E22@0.92:t=fill"],
+             ["Style: Main,%s,240,&H0038D8FF,&H00FFFFFF,&H00140610,&H80000000,-1,0,0,0,100,100,0,0,1,8,3,5,10,10,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,?"]),
+            ("sign_prosecutor.png", 800, 220, "0xEAE4D6",
+             ["drawbox=x=10:y=10:w=780:h=200:color=0x2B303E@0.95:t=8"],
+             ["Style: Main,%s,72,&H00262420,&H00FFFFFF,&H00F8F4EC,&H00000000,-1,0,0,0,100,100,4,0,1,2,0,5,20,20,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,福岡地方検察庁"]),
+            ("sign_keisatsusho.png", 640, 220, "0x1D2538",
+             ["drawbox=x=10:y=10:w=620:h=200:color=0xE2B84F@0.95:t=8"],
+             ["Style: Main,%s,84,&H0078D4FF,&H00FFFFFF,&H000C101C,&H80000000,-1,0,0,0,100,100,6,0,1,4,2,5,20,20,0,1" % FAMILY],
+             ["Dialogue: 1,0:00:00.00,0:00:05.00,Main,,0,0,0,,警察署"]),
+        ]
+        for fname, cw, ch, bg, boxes, styles, evs in cards:
+            _render_card_png(os.path.join(tex_dir, fname), cw, ch, bg, boxes, styles, evs)
     except Exception as e:  # noqa: BLE001
-        print("warning_card pre-render skipped:", e)
-        return None
+        print("story cards pre-render skipped (using numpy fallbacks):", e)
 
 
-def _compute_drop_time(timed, drop, own_audio=None):
+def _compute_drop_time(timed, drop, own_audio=None, words_disp=None):
     if drop is None or not (0 <= drop < len(timed)):
         return None
     td = timed[drop]["t0"]
+    # Anchor onto the twist reveal ("— मुद्दा नै नचलाउने!") when present in line `drop`
+    if words_disp:
+        line_words = [w for w in words_disp if w["s"] == drop]
+        after_dash = False
+        for w in line_words:
+            if "—" in w["w"]:
+                after_dash = True
+                continue
+            if after_dash or w["w"].startswith("मुद्दा"):
+                td = w["t0"]
+                break
     if own_audio is not None:
-        # If there is a natural pause >= 0.25s right before "के" inside line `drop`, snap drop_time there
-        txt = timed[drop]["text"]
-        if "के" in txt:
-            v_m = VO._voiced(own_audio)
-            f0 = max(0, int(timed[drop]["t0"] * 100))
-            f1 = min(len(v_m), int(timed[drop]["t1"] * 100))
-            # scan first 60% of line for a pause >= 25 frames (0.25s) followed by speech
-            mid = f0 + int((f1 - f0) * 0.65)
-            i = f0
-            while i < mid:
-                if not v_m[i]:
-                    j = i
-                    while j < mid and not v_m[j]:
-                        j += 1
-                    if j - i >= 25 and i > f0 and j < f1:
-                        return round(j * 0.01, 3)
-                    i = j
-                else:
-                    i += 1
-    return td
+        # Snap to the nearest pause resumption >= 0.18 s within +-0.60 s of the twist word onset
+        v_m = VO._voiced(own_audio)
+        f0 = max(int(timed[drop]["t0"] * 100), int((td - 0.60) * 100))
+        f1 = min(int(timed[drop]["t1"] * 100), int((td + 0.60) * 100), len(v_m))
+        best_j = None
+        best_dist = 1e9
+        i = f0
+        while i < f1:
+            if not v_m[i]:
+                j = i
+                while j < f1 and not v_m[j]:
+                    j += 1
+                if j - i >= 18 and i > f0 and j < f1:
+                    dist = abs(j * 0.01 - td)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_j = j
+                i = j
+            else:
+                i += 1
+        if best_j is not None:
+            return round(best_j * 0.01, 3)
+    return round(td, 3)
 
 
 def prepare(a):
@@ -284,14 +358,15 @@ def prepare(a):
             t += len(vi) / SR
         v = np.concatenate(parts)
         print("voice: edge-tts %s %s" % (vcfg.get("name", "ne-NP-SagarNeural"), vcfg.get("rate", "+12%")))
-    dmin, dmax = (P.get("duration") or {}).get("min", 60.0), (P.get("duration") or {}).get("max", 62.0)
+    dmin, dmax = (P.get("duration") or {}).get("min", 60.0), (P.get("duration") or {}).get("max", 90.0)
     vo_end = spans[-1][1]
+    tail = float(P.get("tail", 1.5))
     if own:
-        D = max(len(v) / SR, vo_end + float(P.get("tail", 1.2)))
+        D = max(len(v) / SR, vo_end + tail)
         if D < dmin or D > dmax + 1e-6:
             print("note: custom voiceover duration %.2f s (project target %.0f-%.0f s)" % (D, dmin, dmax))
     else:
-        D = max(dmin, vo_end + float(P.get("tail", 1.2)))
+        D = max(dmin, vo_end + tail)
         if D > dmax + 1e-6:
             raise SystemExit("DURATION: the voice runs %.1f s (+ tail) > %.0f s.  Raise voice.rate (now %s) or trim the "
                              "script." % (vo_end, dmax, vcfg.get("rate", "+12%")))
@@ -320,16 +395,16 @@ def prepare(a):
     timed[-1]["f1"] = N + 1
     shots = SP.plan_shots(timed, D, fps, main=list(P["cast"])[0])
     spawn = {n: c.get("spawn", (0, 0)) for n, c in P["cast"].items()}
-    td = _compute_drop_time(timed, drop, own_audio=own_v)
+    td = _compute_drop_time(timed, drop, own_audio=own_v, words_disp=words_disp)
     events = SP.sound_events(timed, shots, D, fps, spawn, drop, drop_time=td)
     vis = visemes_per_frame(words_sp, v, N, fps)
-    _render_warning_card(a.build)
+    _render_story_cards(a.build)
     tl = dict(project=P, fps=fps, frames=N, duration=D, lines=timed, shots=shots, events=events, visemes=vis,
               words=words_disp, drop_frame=SP.t2f(td, fps) if td is not None else None,
               drop_time=td, voice_end=vo_end, own_voice=bool(own))
     json.dump(tl, open(os.path.join(a.build, "timeline.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     W, H = (1920, 1080) if P.get("aspect_ratio") == "16:9" else (1080, 1920)
-    write_ass(os.path.join(a.build, "subs.ass"), words_disp, D, W, H, vo_end)
+    write_ass(os.path.join(a.build, "subs.ass"), words_disp, D, W, H, vo_end, lines=timed)
     print("timeline: %.2f s, %d frames @ %d fps, %d lines, %d shots (mean %.2f s), %d sound events"
           % (D, N, fps, len(lines), len(shots), D / len(shots), len(events)))
     for d in timed:
@@ -359,9 +434,9 @@ def chunks(words, wmax=3, max_chars=18):
     return caps
 
 
-def write_ass(path, words, D, W, H, vo_end):
+def write_ass(path, words, D, W, H, vo_end, lines=None):
     vert = H > W
-    size, mv, wm, mr, mb = (96, 560, 54, 36, 44) if vert else (66, 96, 40, 32, 28)
+    size, mv, wm, mr, mb = (94, 540, 54, 36, 44) if vert else (66, 96, 40, 32, 28)
     white, yellow, ink = "&H00FFFFFF", "&H001AE2FF", "&H00140F14"
     head = """[Script Info]
 ScriptType: v4.00+
@@ -374,13 +449,15 @@ YCbCr Matrix: TV.709
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Sub,%s,%d,%s,%s,%s,&H90000000,-1,0,0,0,100,100,0,0,1,%d,%d,2,60,60,%d,1
-Style: WM,%s,%d,&H20FFFFFF,&H000000FF,%s,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,3,0,%d,%d,1
+Style: WM,%s,%d,&H30FFFFFF,&H000000FF,%s,&H00000000,-1,0,0,0,100,100,0,0,1,3,0,3,0,%d,%d,1
 Style: CTA,%s,%d,%s,%s,%s,&H90000000,-1,0,0,0,100,100,0,0,1,%d,%d,5,60,60,0,1
+Style: HUD,%s,%d,%s,%s,%s,&HC8141028,-1,0,0,0,100,100,0,0,3,18,0,8,48,48,%d,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """ % (W, H, FAMILY, size, white, yellow, ink, 8 if vert else 6, 3, mv, FAMILY, wm, ink, mr, mb,
-       FAMILY, int(size * 1.1), white, yellow, ink, 9, 3)
+       FAMILY, int(size * 1.15), white, yellow, ink, 9, 3,
+       FAMILY, 54 if vert else 40, white, yellow, "&H001A1424", 150 if vert else 48)
     ev = []
     caps = chunks(words)
     for ci, cap in enumerate(caps):
@@ -395,9 +472,20 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             pop = "{\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)}" if k == 0 else ""
             ev.append("Dialogue: 1,%s,%s,Sub,,0,0,0,,%s%s" % (_ass_t(t0), _ass_t(t1), pop, txt.replace("\n", " ")))
     ev.append("Dialogue: 0,%s,%s,WM,,0,0,0,,%s" % (_ass_t(0), _ass_t(D), BRAND))
-    if D - vo_end > 0.8:                                                  # end card in the tail
-        ev.append("Dialogue: 2,%s,%s,CTA,,0,0,0,,{\\fad(200,0)\\c%s}%s{\\c%s}\\Nलाई फलो गर्नुहोस्"
-                  % (_ass_t(vo_end + 0.15), _ass_t(D), yellow, BRAND, white))
+    if lines:
+        for idx, ln in enumerate(lines):
+            hud = ln.get("hud")
+            if not hud:
+                continue
+            ht0, ht1 = ln["t0"], ln["t1"]
+            if idx == len(lines) - 1:
+                ht1 = D
+            bg_c = ln.get("hud_bg", "&H00181228")
+            ev.append("Dialogue: 2,%s,%s,HUD,,0,0,0,,{\\fad(120,120)\\3c%s}%s"
+                      % (_ass_t(ht0), _ass_t(ht1), bg_c, hud))
+    if D - vo_end > 0.7:                                                  # end card in the 1.5 s closing beat
+        ev.append("Dialogue: 3,%s,%s,CTA,,0,0,0,,{\\fad(180,0)\\c%s}%s{\\c%s}\\NShare · Follow · Comment"
+                  % (_ass_t(vo_end + 0.10), _ass_t(D), yellow, BRAND, white))
     open(path, "w", encoding="utf-8").write(head + "\n".join(ev) + "\n")
 
 
@@ -423,8 +511,14 @@ def _smooth_gain(target, att=0.06, rel=0.35):
 
 
 def _ambience_track(tl, D, n):
-    """Build 4-location crossfaded ambience bed (city | room | callcenter | stage) across shots."""
-    loc_map = {"street": "city", "room": "room", "callcenter": "callcenter", "hero": "stage"}
+    """Build multi-location crossfaded ambience bed across all 5 sets + hero stage."""
+    loc_map = {
+        "street_night": "city", "street": "city",
+        "street_day": "city_day",
+        "room": "room",
+        "stage": "stage", "hero": "stage",
+        "cell": "interrogation", "prosecutor": "interrogation", "interrogation": "interrogation",
+    }
     shots = tl.get("shots") or []
     needed = sorted({loc_map.get(sh.get("loc", "room"), "room") for sh in shots} or {"room"})
     beds = {k: MU.ambience(k, D, seed=11 + i)[:n] for i, k in enumerate(needed)}
@@ -445,7 +539,7 @@ def _ambience_track(tl, D, n):
         tot += ws
         amb += beds[k] * ws[:, None]
     amb /= np.maximum(1.0, tot)[:, None]
-    return amb * 0.17
+    return amb * 0.15
 
 
 def mix(tl, build):
@@ -456,7 +550,8 @@ def mix(tl, build):
     act = VO._voiced(vo)                                                  # 10 ms frames
     rms = np.sqrt((vo[:len(act) * 480].reshape(-1, 480) ** 2).mean(1))
     vo_rms = rms[act].mean() if act.any() else 0.1
-    vo = vo * (0.12 / (vo_rms + 1e-9))                                    # track 1: VO at ~-18 dBFS RMS
+    vo_target = 0.14
+    vo = vo * (vo_target / (vo_rms + 1e-9))                               # track 1: VO at ~-17 dBFS RMS
     speech = np.repeat(act.astype(np.float32), 480)
     speech = np.concatenate([speech, np.zeros(max(0, n - len(speech)), np.float32)])[:n]
 
@@ -464,23 +559,26 @@ def mix(tl, build):
     lines = tl.get("lines") or []
     td = tl.get("drop_time")
     dead_s = getattr(SP, "DEAD_SILENCE", 0.35)
-    # Track 2: BGM + accelerating pulse bed (0:06-0:26 suspense escalation into the drop)
-    bgm_base = MU.music_bed(genre, D, seed=4)[:n] * 0.26
+    # Track 2: BGM + accelerating pulse bed (ducked -24 dB under real voiceover)
+    bgm_raw = MU.music_bed(genre, D, seed=4)[:n]
+    bgm_rms = float(np.sqrt((bgm_raw ** 2).mean())) + 1e-9
+    bgm_base = bgm_raw * (vo_target / bgm_rms)
     if genre == "suspense_thriller":
         t_build0 = float(lines[1]["t0"]) if len(lines) > 1 else 6.0
         t_build1 = float(td - dead_s) if td else 26.0
         if t_build1 <= t_build0 + 1.0:
             t_build1 = min(D, t_build0 + 12.0)
-        pulse = MU.pulse_bed(D, t0=t_build0, t1=t_build1, t_end=t_build1, seed=5)[:n] * 0.34
-        bgm = bgm_base + pulse
+        pulse_raw = MU.pulse_bed(D, t0=t_build0, t1=t_build1, t_end=t_build1, seed=5)[:n]
+        pulse_rms = float(np.sqrt((pulse_raw ** 2).mean())) + 1e-9
+        bgm = bgm_base * 0.72 + pulse_raw * (vo_target / pulse_rms) * 0.65
     else:
         bgm = bgm_base
-    duck_db = np.where(speech > 0.5, -13.0, -4.0)
+    duck_db = np.where(speech > 0.5, -24.0, -14.0)
     duck = _smooth_gain(10 ** (duck_db / 20.0))
 
-    # Track 2b: 4-location ambience (city / room / callcenter / stage), lightly ducked
+    # Track 2b: 5-location ambience, lightly ducked under voice
     amb = _ambience_track(tl, D, n)
-    amb_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -7.0, -2.0) / 20.0))
+    amb_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -14.0, -6.0) / 20.0))
 
     # Track 3: punchy SFX + tonal/long SFX (gently ducked under voice)
     bus = np.zeros((n, 2), np.float32)
@@ -493,10 +591,10 @@ def mix(tl, build):
             continue
         clip = MU.sfx(kind, seed=k)
         if kind in TONAL_SFX:
-            AU.place(tonal_bus, clip, e["t"], 0.45 * e.get("gain", 0.6))
+            AU.place(tonal_bus, clip, e["t"], 0.48 * e.get("gain", 0.6))
         else:
-            AU.place(bus, clip, e["t"], 0.58 * e.get("gain", 0.6))
-    tonal_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -5.0, 0.0) / 20.0))
+            AU.place(bus, clip, e["t"], 0.62 * e.get("gain", 0.6))
+    tonal_duck = _smooth_gain(10 ** (np.where(speech > 0.5, -6.0, 0.0) / 20.0))
 
     # Track 4: the drop (0.35 s dead silence + deep sub-bass boom)
     drop = np.zeros((n, 2), np.float32)
@@ -538,7 +636,7 @@ def mix(tl, build):
         sr, m = wavfile.read(final)
         m[h0:h1] = 0
         wavfile.write(final, sr, m)
-    print("mix: %.1f LUFS, %.1f dBTP  (VO | ducked %s BGM+pulse | 4-loc amb | %d SFX | %.2fs silence+drop at %s)"
+    print("mix: %.1f LUFS, %.1f dBTP  (VO | ducked %s BGM+pulse | 5-loc amb | %d SFX | %.2fs silence+drop at %s)"
           % (L, TP, genre, len(tl["events"]), dead_s, ("%.2f s" % td) if td else "-"))
     return final
 

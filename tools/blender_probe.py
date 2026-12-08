@@ -76,7 +76,7 @@ def main():
     S = SETS.build("fukuoka_room", sc, a.glb_dir)
     coll = bpy.data.collections.new("Cast")
     sc.collection.children.link(coll)
-    cast = [SR.Character("ramesh", "student", None, True, location=(0.2, 1.4), yaw_deg=-60, collection=coll,
+    cast = [SR.Character("man", "nepali_man", None, True, location=(0.2, 1.4), yaw_deg=-60, collection=coll,
                          nframes=10, fps=30, seed=1),
             SR.Character("officer", "japanese_police", None, None, location=(1.1, 1.3), yaw_deg=80, collection=coll,
                          nframes=10, fps=30, seed=2)]

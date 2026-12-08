@@ -25,6 +25,7 @@ import subprocess
 import numpy as np
 from scipy.io import wavfile
 
+from .align import align_whisper_to_lines
 from .tools import FFMPEG, ROOT
 
 SR = 48000
@@ -254,23 +255,28 @@ def _parse_timing(path, n):
     return spans
 
 
-def whisper_words(path, language="ne"):
-    """[(t0, t1, text)] word timestamps from faster-whisper (GPU if it works, else CPU int8), or None."""
+def whisper_words(path, language="ne", prompt=None):
+    """[(t0, t1, text)] word timestamps from faster-whisper (GPU medium/large-v3 if available, else CPU int8), or None."""
     try:
         from faster_whisper import WhisperModel
     except ImportError:
         return None
-    size = os.environ.get("STUDIO_WHISPER", "small")
-    for dev, ct in (("cuda", "float16"), ("cpu", "int8")):
-        try:
-            model = WhisperModel(size, device=dev, compute_type=ct)
-            segs, _ = model.transcribe(path, language=language, word_timestamps=True, vad_filter=False,
-                                       condition_on_previous_text=False, beam_size=1)
-            words = [(w.start, w.end, w.word) for sg in segs for w in (sg.words or [])]
-            print("whisper: %s on %s, %d words" % (size, dev, len(words)))
-            return words
-        except Exception as e:                                  # noqa: BLE001  (no CUDA / cuDNN -> CPU)
-            print("whisper on %s failed: %s" % (dev, str(e)[:160]))
+    req_size = os.environ.get("STUDIO_WHISPER", "medium")
+    sizes = [req_size] if req_size == "small" else [req_size, "small"]
+    for size in sizes:
+        for dev, ct in (("cuda", "float16"), ("cpu", "int8")):
+            try:
+                model = WhisperModel(size, device=dev, compute_type=ct)
+                kw = dict(language=language, word_timestamps=True, vad_filter=False,
+                          condition_on_previous_text=False, beam_size=5)
+                if prompt:
+                    kw["initial_prompt"] = prompt[:240]
+                segs, _ = model.transcribe(path, **kw)
+                words = [(w.start, w.end, w.word) for sg in segs for w in (sg.words or [])]
+                print("whisper: %s on %s, %d words" % (size, dev, len(words)))
+                return words
+            except Exception as e:                                  # noqa: BLE001  (no CUDA / cuDNN -> CPU)
+                print("whisper (%s on %s) failed: %s" % (size, dev, str(e)[:160]))
     return None
 
 
@@ -286,8 +292,22 @@ def _spread(toks, a, b, m):
     return fr
 
 
+def _snap_to_voiced(t, m, window=0.15, edge="start"):
+    """Refine a Whisper timestamp `t` to nearest speech onset/offset within `±window` s."""
+    i0 = max(0, int((t - window) * 100))
+    i1 = min(len(m), int((t + window) * 100))
+    if i1 <= i0:
+        return t
+    seg = m[i0:i1]
+    on = np.flatnonzero(seg)
+    if not len(on):
+        return t
+    idx = (i0 + int(on[0])) if edge == "start" else (i0 + int(on[-1]) + 1)
+    return round(idx * 0.01, 3)
+
+
 def align_own_voice(path, sentences, timing=None, use_whisper=True, language="ne"):
-    """Recorded voice -> (audio, words, spans): explicit timing file > Whisper word timestamps > pause detection."""
+    """Recorded voice -> (audio, words, spans): explicit timing file > Whisper DP alignment > pause detection."""
     v = load_audio(path)
     m = _voiced(v)
     spans = _parse_timing(timing, len(sentences))
@@ -299,39 +319,37 @@ def align_own_voice(path, sentences, timing=None, use_whisper=True, language="ne
             fr = _spread(toks, t0 * 100, t1 * 100, m)
             words += [dict(w=w, t0=fr[i] * 0.01, t1=fr[i + 1] * 0.01, s=si) for i, w in enumerate(toks)]
         return v, words, spans
-    ww = whisper_words(path, language) if use_whisper else None
+    prompt = " ".join(sentences)[:240]
+    ww = whisper_words(path, language, prompt=prompt) if use_whisper else None
     on = np.flatnonzero(m)
     if ww and len(on):
         ww = [(a, b, t) for a, b, t in ww if b > a]
-        s0, s1 = on[0] * 0.01, (on[-1] + 1) * 0.01
-        chars = np.array([max(1, len(norm(t)) or len(t.strip())) for _, _, t in ww], float)
-        if len(ww) >= len(sentences) and ww[0][0] < s0 + 1.5 and ww[-1][1] > s1 - 1.5:
-            # time as a function of the cumulative character fraction, sampled at each recognised word's edges
-            cx, ct = [0.0], [ww[0][0]]
-            tot = chars.sum()
-            acc = 0.0
-            for (a, b, _), c in zip(ww, chars):
-                cx += [acc / tot + 1e-9]
-                ct += [a]
-                acc += c
-                cx += [acc / tot]
-                ct += [b]
-            cx, ct = np.array(cx), np.maximum.accumulate(np.array(ct))
-            toks_all = [(si, w) for si, s in enumerate(sentences) for w in s.split()]
-            L = np.array([max(1, len(norm(w))) for _, w in toks_all], float)
-            edges = np.concatenate([[0], np.cumsum(L)]) / L.sum()
-            te = np.interp(edges, cx, ct)
-            words = [dict(w=w, t0=float(te[i]), t1=float(max(te[i] + 0.04, te[i + 1])), s=si)
-                     for i, (si, w) in enumerate(toks_all)]
-            # snap each word's end to the start of a recognised pause, so mouths close in the gaps
-            spans = []
-            for si in range(len(sentences)):
+        if len(ww) >= max(5, len(sentences) // 2):
+            words, spans, stats = align_whisper_to_lines(ww, sentences)
+            # Snap line boundaries tightly onto actual VAD speech onset/offset without crossing neighbors
+            refined = []
+            for si, (t0, t1) in enumerate(spans):
+                s_a = _snap_to_voiced(t0, m, 0.15, "start")
+                s_b = _snap_to_voiced(t1, m, 0.15, "end")
+                if refined:
+                    s_a = max(s_a, refined[-1][1])
+                s_b = max(s_a + 0.08, s_b)
+                refined.append((round(s_a, 3), round(s_b, 3)))
+            for si in range(len(refined) - 1):
+                if refined[si][1] > refined[si + 1][0]:
+                    mid = round(0.5 * (refined[si][1] + refined[si + 1][0]), 3)
+                    refined[si] = (refined[si][0], max(refined[si][0] + 0.04, mid))
+                    refined[si + 1] = (max(mid, refined[si + 1][0]), max(mid + 0.04, refined[si + 1][1]))
+            # Keep first/last word of each line clamped inside the refined line span
+            for si, (sa, sb) in enumerate(refined):
                 ws = [w for w in words if w["s"] == si]
-                spans.append((ws[0]["t0"], ws[-1]["t1"]))
-            print("voice alignment: whisper word timestamps (%d recognised words -> %d script words)"
-                  % (len(ww), len(words)))
-            return v, words, spans
-        print("voice alignment: whisper output does not cover the recording -- using pause detection")
+                if ws:
+                    ws[0]["t0"] = max(sa, min(ws[0]["t0"], sb - 0.04))
+                    ws[-1]["t1"] = min(sb, max(ws[-1]["t1"], sa + 0.04))
+            print("voice alignment: faster-whisper DP (%d/%d script words matched, %d whisper words)"
+                  % (stats["matched"], stats["total"], stats["whisper_words"]))
+            return v, words, refined
+        print("voice alignment: whisper output too sparse (%d words) -- using pause detection" % len(ww))
     _, words, spans = align_audio(path, sentences)
     print("voice alignment: pause detection")
     return v, words, spans

@@ -7,7 +7,7 @@ outfit (32-segment lathe); slim dark stick limbs; black 5-finger hands (2 bones 
 Geometry is one mesh per character, rigidly skinned (each part 100 % to one bone) to an armature that faces -Y.
 Every stacked surface (glasses, cap, belt, collar, badge) sits CLEAR metres off the surface it hugs.
 
-    ch = Character("ramesh", preset="student", location=(-0.9, 1.0), yaw_deg=0)
+    ch = Character("man", preset="nepali_man", location=(-0.9, 1.0), yaw_deg=0)
     ch.hand("R", frame, (x, y, z))          # IK wrist target, armature space (x: character's left, -y: front)
     ch.curl("R", frame, 0.85)               # finger curl 0..1 (grip)
     ch.attach(prop_obj, "R", f_on, f_off)   # prop snaps into the palm grip socket (Child Of)
@@ -36,10 +36,15 @@ PRESETS = {
     "civilian":        dict(outfit="#9EC5E8", shoe="#3A3540", collar="#7FA6CC"),
     "student":         dict(outfit="#A8D8C0", shoe="#3A3540", collar="#86BBA2", backpack="#F2C28C"),
     "detective":       dict(outfit="#D9C3A5", shoe="#3A3036", collar="#BFA582", glasses=True, belt="#6B5847"),
-    "japanese_police": dict(outfit="#56688F", shoe="#1E1E24", collar="#C3D7EE", cap="police", badge=True,
-                            belt="#24242C", scale=1.03),
-    "scammer":         dict(outfit="#0D0F18", shoe="#08090E", collar="#1A1E2E", head="#090B12", silhouette=True,
-                            scale=1.04),
+    "nepali_man":      dict(outfit="#D8A234", shoe="#2A2628", collar="#E8C268", pants="#24314A", belt="#2A2420",
+                            glasses=True, hair="short_male", hair_color="#1F1A18", scale=1.0),
+    "nepali_woman":    dict(outfit="#7B4B94", shoe="#3A2D36", collar="#9564AE", inner_shirt="#EFE6DA",
+                            skirt="#3F6BA8", hair="shoulder_female", hair_color="#5B3A29", scale=0.96),
+    "japanese_police": dict(outfit="#2B3B5E", shoe="#1C1D24", collar="#F0F3F8", tie="#1B2234", cap="police",
+                            badge=True, belt="#1C1E26", radio=True, pants="#222E4A", scale=1.03),
+    "prosecutor":      dict(outfit="#252936", shoe="#18181E", collar="#F2F4F8", inner_shirt="#F2F4F8",
+                            tie="#B8242C", glasses=True, badge=True, pants="#212430",
+                            hair="short_male", hair_color="#23242C", scale=1.02),
 }
 
 FINGERS = (  # name, y offset at the knuckle row, proximal length, distal length, radius
@@ -529,6 +534,7 @@ class Character:
         j, s, p = self.j, self.s, self.p
         mb = MeshBuilder()
         head, limb, hand = self.head_mat, LD.toon(LIMB_HEX), LD.toon(HAND_HEX)
+        leg_mat = LD.toon(p["pants"]) if p.get("pants") else limb
         outfit, shoe = LD.toon(p["outfit"]), LD.toon(p["shoe"])
         R, hc = j["R"], j["head_c"]
         mb.sphere(hc, R, head, "head", seg=48, rings=32)
@@ -541,9 +547,29 @@ class Character:
             prof.append((torso_radius(j, z), z))
         prof[0], prof[-1] = (0.0, z0), (0.0, z1)
         base, cnt = mb.lathe(prof, outfit, "spine", scale=(1, j["torso_y"], 1))
+        pants_mat_idx = mb.mat(leg_mat) if p.get("pants") else None
         for i in range(base, base + cnt):                            # lower torso follows the hips bone
             if mb.V[i][2] < j["spine"].z:
                 mb.VG[i] = "hips"
+        if pants_mat_idx is not None:
+            for fi, poly in enumerate(mb.F):
+                if all(mb.V[vi][2] < j["spine"].z - 0.06 * s for vi in poly):
+                    mb.FM[fi] = pants_mat_idx
+        if p.get("inner_shirt"):                                     # crisp V-front shirt panel under jacket/suit
+            im = LD.toon(p["inner_shirt"])
+            for kz, w_x in ((0.96, 0.040), (1.03, 0.054), (1.10, 0.064)):
+                rr = torso_radius(j, kz * s) * j["torso_y"]
+                mb.box((0.0, -(rr + CLEAR + 0.002 * s), kz * s), (w_x * s, 0.012 * s, 0.072 * s), im, "spine")
+        if p.get("tie"):                                             # tapered tie down center chest
+            tm = LD.toon(p["tie"])
+            for kz, w_x, h_z in ((1.09, 0.024, 0.030), (1.02, 0.020, 0.085), (0.93, 0.028, 0.090)):
+                rr = torso_radius(j, kz * s) * j["torso_y"]
+                mb.box((0.0, -(rr + CLEAR + 0.011 * s), kz * s), (w_x * s, 0.010 * s, h_z * s), tm, "spine")
+        if p.get("skirt"):                                           # flared skirt around hips
+            sk_mat = LD.toon(p["skirt"])
+            sk_prof = [(0.145 * s, 0.78 * s), (0.165 * s, 0.72 * s), (0.205 * s, 0.56 * s),
+                       (0.220 * s, 0.45 * s), (0.0, 0.45 * s)]
+            mb.lathe(sk_prof, sk_mat, "hips", scale=(1, j["torso_y"] * 1.05, 1))
         if p.get("collar"):
             zc = z1 - 0.045 * s
             rc = torso_radius(j, zc)
@@ -552,6 +578,15 @@ class Character:
             zb = j["spine"].z - 0.07 * s
             rb = torso_radius(j, zb)
             self._ring(mb, zb, rb + CLEAR + 0.012 * s, 0.013 * s, LD.toon(p["belt"]), "hips")
+        if p.get("radio"):                                           # police hip radio + shoulder mic clip
+            rm = LD.toon("#171922")
+            zb = j["spine"].z - 0.06 * s
+            rb = torso_radius(j, zb)
+            mb.box((-(rb + CLEAR + 0.026 * s), 0.0, zb), (0.034 * s, 0.052 * s, 0.095 * s), rm, "hips")
+            mb.tube([(-(rb + CLEAR + 0.026 * s), 0.0, zb + 0.048 * s),
+                     (-(rb + CLEAR + 0.026 * s), 0.0, zb + 0.14 * s)], 0.004 * s, rm, "hips", sides=8)
+            mb.box((-0.11 * s, -(torso_radius(j, 1.04 * s) * j["torso_y"] + CLEAR + 0.012 * s), 1.04 * s),
+                   (0.036 * s, 0.020 * s, 0.052 * s), rm, "spine")
         if p.get("badge"):                                           # gold badge on the left chest
             zb = 1.0 * s
             x = 0.07 * s
@@ -583,14 +618,18 @@ class Character:
                     mb.sphere(t, r * 1.02, hand, bn, seg=12)
             # legs + shoes
             hp_in = j["hp." + S] + Vector((0, 0, 0.05 * s))
-            mb.tube([hp_in, j["kn." + S]], 0.022 * s, limb, "thigh." + S)
-            mb.sphere(j["kn." + S], 0.0245 * s, limb, "shin." + S, seg=16)
-            mb.tube([j["kn." + S], j["an." + S]], 0.021 * s, limb, "shin." + S)
+            mb.tube([hp_in, j["kn." + S]], 0.025 * s if p.get("pants") else 0.022 * s, leg_mat, "thigh." + S)
+            mb.sphere(j["kn." + S], 0.026 * s if p.get("pants") else 0.0245 * s, leg_mat, "shin." + S, seg=16)
+            mb.tube([j["kn." + S], j["an." + S]], 0.023 * s if p.get("pants") else 0.021 * s, leg_mat, "shin." + S)
             mb.sphere(j["an." + S], 0.023 * s, shoe, "foot." + S, seg=16)
             sc = (j["an." + S] + j["to." + S]) / 2 + Vector((0, -0.01 * s, -0.005 * s))
             mb.sphere(sc, 1.0, shoe, "foot." + S, seg=24, scale=(0.042 * s, 0.078 * s, 0.034 * s))
+        if p.get("hair") == "short_male":
+            self._hair_short(mb, LD.toon(p.get("hair_color", "#1F1A18")))
+        elif p.get("hair") == "shoulder_female":
+            self._hair_shoulder(mb, LD.toon(p.get("hair_color", "#5B3A29")))
         if p.get("glasses"):
-            self._glasses(mb, LD.toon("#2A2630"))
+            self._glasses(mb, LD.toon("#242028"))
         if p.get("cap") == "police":
             self._police_cap(mb)
         hcv = np.asarray(hc, np.float32)
@@ -602,6 +641,48 @@ class Character:
             mask = np.stack([-loc[:, 1] / R, np.zeros(n, np.float32)], 1)
             return {"FaceUV": face, "FaceMask": mask}
         return mb.build(self.name + "_body", self.coll, uv_fn)
+
+    def _hair_short(self, mb, mat):
+        """Short dark hair crown + neat swept fringe clear of forehead/brows."""
+        R, hc, s = self.j["R"], self.j["head_c"], self.s
+        rh = R + CLEAR + 0.010 * s
+        # tilted upper/back hair cap
+        mb.sphere(hc + Vector((0, 0.032 * s, 0.046 * s)), 1.0, mat, "head", seg=32, rings=18,
+                  scale=(rh * 0.96, rh * 0.96, rh * 0.88))
+        # neat upper-forehead locks well above eyebrows (z > hc + 0.58*R)
+        for sx, dx, dz in ((-0.32, 0.045, 0.0), (0.0, 0.055, 0.012), (0.32, 0.045, 0.0)):
+            c = hc + Vector((sx * R, -R * 0.55, R * 0.72 + dz * s))
+            mb.sphere(c, 1.0, mat, "head", seg=16, scale=(0.068 * s, 0.048 * s, 0.040 * s))
+
+    def _hair_shoulder(self, mb, mat):
+        """Smooth brown shoulder-length hair: crown cap + side framing strands + back drape."""
+        R, hc, s = self.j["R"], self.j["head_c"], self.s
+        rh = R + CLEAR + 0.012 * s
+        # top & back crown cap
+        mb.sphere(hc + Vector((0, 0.025 * s, 0.044 * s)), 1.0, mat, "head", seg=32, rings=18,
+                  scale=(rh * 1.02, rh * 1.00, rh * 0.92))
+        # side-parted bangs clear above eyes
+        for sx, ang in ((-0.26, -0.25), (0.28, 0.25)):
+            c = hc + Vector((sx * R, -R * 0.58, R * 0.70))
+            mb.sphere(c, 1.0, mat, "head", seg=18, scale=(0.085 * s, 0.050 * s, 0.045 * s),
+                      rot=Matrix.Rotation(ang, 3, "Y"))
+        # left & right shoulder-length framing drapes (well clear of face front, hugging sides/back)
+        for sg in (-1, 1):
+            pts = [
+                hc + Vector((sg * (R * 0.86), 0.01 * s, R * 0.42)),
+                hc + Vector((sg * (R * 1.04 + CLEAR), 0.04 * s, 0.0)),
+                hc + Vector((sg * (R * 1.02 + CLEAR), 0.06 * s, -R * 0.65)),
+                hc + Vector((sg * (R * 0.95 + CLEAR), 0.08 * s, -R * 1.15)),
+            ]
+            mb.tube(pts, [0.045 * s, 0.052 * s, 0.048 * s, 0.036 * s], mat, "head", sides=14)
+        # back curtain behind neck down to shoulder level
+        for bx in (-0.12, 0.0, 0.12):
+            pts = [
+                hc + Vector((bx * s, R * 0.72, R * 0.28)),
+                hc + Vector((bx * s, R * 0.88 + CLEAR, -R * 0.45)),
+                hc + Vector((bx * s, R * 0.84 + CLEAR, -R * 1.18)),
+            ]
+            mb.tube(pts, [0.065 * s, 0.072 * s, 0.058 * s], mat, "head", sides=14)
 
     def _ring(self, mb, z, rx, tube_r, mat, group, n=SEG * 2):
         ry = rx * self.j["torso_y"] + (1 - self.j["torso_y"]) * tube_r
@@ -616,10 +697,10 @@ class Character:
         return hc + Vector((x, y, z)).normalized() * (R + lift)
 
     def _glasses(self, mb, mat):
-        """Round glasses that hug the head: rims, bridge and temples all follow the sphere at R + lift."""
-        tr = 0.0062 * self.s
+        """Clean thin round glasses that hug the head: rims, bridge and temples follow the sphere at R + lift."""
+        tr = 0.0055 * self.s
         lift = tr + CLEAR
-        rim = 0.108
+        rim = 0.105
         R, hc = self.j["R"], self.j["head_c"]
         for sg in (-1, 1):
             cu, cv = 0.5 + sg * FA.EYE_C, FA.EYE_V - 0.004
@@ -719,6 +800,15 @@ class Character:
         self.place_track.append((int(f), Vector((xy[0], xy[1], 0.0)), yaw))
         self.place_track.sort(key=lambda t: t[0])
 
+    def teleport(self, f, xy, yaw_rad):
+        """Hard cut placement to another 3D set at frame f without interpolating across the cut."""
+        f = int(f)
+        if f > 1:
+            prev_p, prev_y = self.pose_at(f - 1)
+            self.K.vec("location", f - 1, prev_p, "CONSTANT")
+            self.K.add("rotation_euler", 2, f - 1, prev_y, "CONSTANT")
+        self.place(f, xy, yaw_rad, "CONSTANT")
+
     def pose_at(self, f):
         """(position, yaw) from the placement keys (last key at or before f)."""
         best = self.place_track[0]
@@ -751,16 +841,22 @@ class Character:
     # ------------------------------------------------------------------ props
     def attach(self, prop, S, f_on, f_off=None, offset=None):
         """Prop snaps into the palm socket of side S at f_on (fingers should curl ~0.85 there); released at f_off.
-        offset: 4x4 grip offset in socket space (prop handle along socket X, fingers along socket Y)."""
-        con = prop.constraints.new("CHILD_OF")
-        con.name = "grip_%s_%s" % (self.name, S)
-        con.target, con.subtarget = self.arm, "grip." + S
-        B = prop.matrix_basis.copy()
-        con.inverse_matrix = (offset or Matrix.Identity(4)) @ B.inverted()
-        LD._set(con, "set_inverse_pending", False)
+        Reuses existing constraint on `prop` if already created so a prop can be grabbed and released multiple times."""
+        cname = "grip_%s_%s" % (self.name, S)
+        con = prop.constraints.get(cname)
+        if con is None:
+            con = prop.constraints.new("CHILD_OF")
+            con.name = cname
+            con.target, con.subtarget = self.arm, "grip." + S
+            B = prop.matrix_basis.copy()
+            con.inverse_matrix = (offset or Matrix.Identity(4)) @ B.inverted()
+            LD._set(con, "set_inverse_pending", False)
         k = self.props.setdefault(prop.name, Keys(prop, prop.name + "_act"))
         path = 'constraints["%s"].influence' % con.name
-        k.add(path, 0, 0, 0.0, "CONSTANT")
+        if (path, 0) not in k.k:
+            k.add(path, 0, 0, 0.0, "CONSTANT")
+        if f_on > 1:
+            k.add(path, 0, f_on - 1, 0.0, "CONSTANT")
         k.add(path, 0, f_on, 1.0, "CONSTANT")
         if f_off is not None:
             k.add(path, 0, f_off, 0.0, "CONSTANT")
@@ -1078,6 +1174,245 @@ def act_walk(ch, f0, f1, ctx, to=None, face_yaw=None, speed=0.95, keep=()):
     ch.hips(fe, 0.0)
 
 
+def act_cuffed(ch, f0, f1, ctx, prop=None, offset=None):
+    """Hands bound together in front of waist, slumped tense posture."""
+    f = f0 + T_IN
+    if prop is not None:
+        ch.attach(prop, "R", f0, f_off=f1, offset=offset)
+    ch.hips(f, -0.02)
+    ch.rot("spine", f, (0.14, 0.0, 0.0))
+    ch.hand("R", f, ch.M("R", 0.06, -0.22, 0.76))
+    ch.hand("L", f, ch.M("L", 0.06, -0.22, 0.76))
+    ch.curl("R", f, 0.80)
+    ch.curl("L", f, 0.80)
+    ch.head_add[f:f1, 0] += 0.14
+    ch.hand("R", f1, ch.M("R", 0.06, -0.21, 0.76))
+    ch.hand("L", f1, ch.M("L", 0.06, -0.21, 0.76))
+
+
+def act_escort(ch, f0, f1, ctx):
+    """Officer firmly guiding suspect alongside with extended hand."""
+    f = f0 + T_IN
+    ch.rot("spine", f, (0.04, 0.0, -0.04))
+    ch.hand("L", f, ch.M("L", 0.22, -0.28, 0.96))
+    ch.curl("L", f, 0.35)
+    ch.hand("R", f, ch.M("R", 0.22, -0.06, 0.64))
+    ch.curl("R", f, 0.45)
+    ch.hand("L", f1, ch.M("L", 0.22, -0.26, 0.96))
+
+
+def act_argue(ch, f0, f1, ctx):
+    """Heated argument: leaning forward with emphatic alternating hand gestures."""
+    rng = ch.rng
+    f = f0 + T_IN
+    ch.rot("spine", f, (0.10, 0.0, 0.0))
+    k = 0
+    while f < f1 - 5:
+        S = "R" if k % 2 == 0 else "L"
+        o = "L" if S == "R" else "R"
+        ch.hand(S, f, ch.M(S, rng.uniform(0.12, 0.24), rng.uniform(-0.36, -0.24), rng.uniform(0.92, 1.12)))
+        ch.curl(S, f, 0.25 if k % 3 else 0.75, {"index": 0.05})
+        ch.hand(o, f, ch.M(o, rng.uniform(0.16, 0.25), rng.uniform(-0.22, -0.10), rng.uniform(0.78, 0.94)))
+        ch.curl(o, f, 0.45)
+        ch.head_add[f:min(f1, f + 8), 0] += rng.uniform(-0.06, 0.08)
+        f += int(rng.uniform(0.38, 0.58) * ch.fps)
+        k += 1
+    ch.rot("spine", f1, (0.06, 0.0, 0.0))
+
+
+def act_grab_collar(ch, f0, f1, ctx):
+    """Lunging forward and clamping right 5-finger hand onto partner's jacket collar."""
+    f = f0 + T_IN
+    ch.rot("spine", f, (0.16, 0.0, -0.08))
+    ch.hand("R", f, ch.M("R", 0.08, -0.34, 1.06))
+    ch.curl("R", f, 0.15)
+    f_grab = min(f1 - 2, f + 10)
+    ch.hand("R", f_grab, ch.M("R", 0.02, -0.44, 1.10))
+    ch.curl("R", f_grab, 0.92)
+    ch.hand("L", f_grab, ch.M("L", 0.20, -0.18, 0.85))
+    ch.curl("L", f_grab, 0.75)
+    ch.hand("R", f1, ch.M("R", 0.02, -0.43, 1.10))
+
+
+def act_recoil(ch, f0, f1, ctx):
+    """Defensive recoil: leaning back, raised palms facing threat."""
+    f = f0 + 4
+    ch.hips(f, 0.02)
+    ch.rot("spine", f, (-0.16, 0.0, 0.0))
+    for S in ("L", "R"):
+        ch.hand(S, f, ch.M(S, 0.22, -0.26, 1.12))
+        ch.curl(S, f, 0.10)
+    ch.rot("spine", f1, (-0.12, 0.0, 0.0))
+    for S in ("L", "R"):
+        ch.hand(S, f1, ch.M(S, 0.24, -0.24, 1.08))
+
+
+def act_knife_threat(ch, f0, f1, ctx, prop=None, offset=None, tremble=True):
+    """Gripping kitchen knife prop in right hand and brandishing it forward."""
+    f = f0 + T_IN
+    if prop is not None:
+        ch.attach(prop, "R", f0, f_off=f1, offset=offset)
+    pose = ch.M("R", 0.14, -0.40, 1.06)
+    ch.rot("spine", f, (0.12, 0.0, -0.08))
+    ch.hand("R", f, pose)
+    ch.curl("R", f, 0.92)
+    ch.hand("L", f, ch.M("L", 0.22, -0.16, 0.84))
+    ch.curl("L", f, 0.65)
+    if tremble and f1 - f > 12:
+        ft = f + 4
+        k = 0
+        while ft < f1 - 4:
+            jit = 0.014 if (k % 2 == 0) else -0.014
+            ch.hand("R", ft, pose + Vector((jit * 0.5, 0.0, jit)))
+            ft += 4
+            k += 1
+    ch.hand("R", f1, pose)
+
+
+def act_place_knife(ch, f0, f1, ctx, prop=None, offset=None):
+    """Deep calming breath, smoothly setting the kitchen knife down on counter and stepping hand back."""
+    f = f0 + T_IN
+    if prop is not None:
+        f_rel = min(f1 - 4, f0 + max(18, int((f1 - f0) * 0.45)))
+        ch.attach(prop, "R", f0, f_off=f_rel, offset=offset)
+    else:
+        f_rel = f0 + 18
+    # inhale expand + lower knife smoothly
+    ch.rot("spine", f, (-0.04, 0.0, 0.0))
+    ch.hand("R", f, ch.M("R", 0.14, -0.30, 1.02))
+    ch.curl("R", f, 0.88)
+    ch.hand("R", f_rel, ch.M("R", 0.12, -0.34, 0.88))
+    ch.curl("R", f_rel, 0.15)
+    ch.rot("spine", f_rel, (0.06, 0.0, 0.0))
+    # step hand back cleanly
+    f_back = min(f1, f_rel + 12)
+    ch.hand("R", f_back, ch.M("R", 0.23, -0.05, 0.64))
+    ch.curl("R", f_back, 0.25)
+    ch.hand("L", f_back, ch.M("L", 0.23, -0.05, 0.64))
+    ch.rot("spine", f_back, (0.0, 0.0, 0.0))
+
+
+def _sit_base(ch, f):
+    """Seated hips & planted knees/feet pose for chair/bench scenes."""
+    ch.hips(f, -0.27)
+    for S in ("L", "R"):
+        ch.foot(S, f, ch.j["an." + S] + Vector((0.0, -0.22 * ch.s, 0.0)))
+
+
+def act_sit_nervous(ch, f0, f1, ctx):
+    """Seated nervously (detention cell / interrogation wait): hunched shoulders, clasped hands."""
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    ch.rot("spine", f, (0.14, 0.0, 0.0))
+    ch.hand("R", f, ch.M("R", 0.05, -0.26, 0.72))
+    ch.hand("L", f, ch.M("L", 0.05, -0.26, 0.72))
+    ch.curl("R", f, 0.75)
+    ch.curl("L", f, 0.75)
+    ch.head_add[f:f1, 0] += 0.15
+    ch.hand("R", f1, ch.M("R", 0.05, -0.25, 0.72))
+    ch.hand("L", f1, ch.M("L", 0.05, -0.25, 0.72))
+
+
+def act_sit_talk(ch, f0, f1, ctx):
+    """Seated at table speaking nervously with expressive two-hand gestures."""
+    rng = ch.rng
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    ch.rot("spine", f, (0.08, 0.0, 0.0))
+    while f < f1 - 6:
+        for S in ("L", "R"):
+            ch.hand(S, f, ch.M(S, rng.uniform(0.11, 0.24), rng.uniform(-0.32, -0.20), rng.uniform(0.84, 1.00)))
+            ch.curl(S, f, rng.uniform(0.15, 0.45))
+        ch.head_add[f:min(f1, f + 9), 0] += rng.uniform(-0.05, 0.07)
+        f += int(rng.uniform(0.45, 0.75) * ch.fps)
+    _sit_base(ch, f1)
+
+
+def act_sit_shrug(ch, f0, f1, ctx):
+    """Seated defensive shrug: both hands spread palms-up above table, head tilted."""
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    ch.rot("spine", f, (-0.04, 0.0, 0.0))
+    for S in ("L", "R"):
+        ch.hand(S, f, ch.M(S, 0.26, -0.24, 0.92))
+        ch.curl(S, f, 0.08)
+    ch.head_add[f:f1, 2] += 0.14
+    _sit_base(ch, f1)
+    for S in ("L", "R"):
+        ch.hand(S, f1, ch.M(S, 0.27, -0.23, 0.93))
+
+
+def act_sit_write(ch, f0, f1, ctx, prop=None, offset=None):
+    """Seated officer writing notes in notebook on table."""
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    if prop is not None:
+        ch.attach(prop, "R", f0, f_off=f1, offset=offset)
+    ch.rot("spine", f, (0.14, 0.0, 0.0))
+    ch.hand("L", f, ch.M("L", 0.12, -0.32, 0.80))
+    ch.curl("L", f, 0.40)
+    k = 0
+    while f < f1 - 4:
+        dx = 0.025 if (k % 2 == 0) else -0.025
+        dy = -0.31 if (k % 3 == 0) else -0.35
+        ch.hand("R", f, ch.M("R", 0.08 + dx, dy, 0.79))
+        ch.curl("R", f, 0.85)
+        f += 6
+        k += 1
+    _sit_base(ch, f1)
+
+
+def act_sit_stamp(ch, f0, f1, ctx):
+    """Prosecutor seated at desk raising stamp high and slamming down onto case file."""
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    ch.rot("spine", f, (0.04, 0.0, 0.0))
+    ch.hand("L", f, ch.M("L", 0.16, -0.30, 0.80))
+    ch.curl("L", f, 0.35)
+    f_up = min(f1 - 8, f + 12)
+    f_hit = min(f1 - 2, f_up + 5)
+    ch.hand("R", f_up, ch.M("R", 0.10, -0.28, 1.12))
+    ch.curl("R", f_up, 0.88)
+    ch.hand("R", f_hit, ch.M("R", 0.06, -0.36, 0.78), "LINEAR")
+    ch.rot("spine", f_hit, (0.18, 0.0, 0.0))
+    ch.hand("R", f1, ch.M("R", 0.06, -0.36, 0.78))
+
+
+def act_sit_inspect(ch, f0, f1, ctx, prop=None, offset=None):
+    """Prosecutor inspecting file with magnifying glass then closing folder decisively."""
+    f = f0 + T_IN
+    _sit_base(ch, f)
+    if prop is not None:
+        f_rel = min(f1 - 8, f0 + max(16, int((f1 - f0) * 0.6)))
+        ch.attach(prop, "R", f0, f_off=f_rel, offset=offset)
+    else:
+        f_rel = f0 + 20
+    ch.rot("spine", f, (0.14, 0.0, 0.0))
+    ch.hand("L", f, ch.M("L", 0.18, -0.30, 0.79))
+    ch.curl("L", f, 0.45)
+    ch.hand("R", f, ch.M("R", 0.06, -0.34, 0.90))
+    ch.curl("R", f, 0.88)
+    ch.hand("R", f_rel - 4, ch.M("R", 0.14, -0.32, 0.88))
+    # decisively bring hands together to close folder
+    ch.hand("R", min(f1, f_rel + 6), ch.M("R", 0.04, -0.34, 0.78))
+    ch.hand("L", min(f1, f_rel + 6), ch.M("L", 0.04, -0.34, 0.78))
+    ch.rot("spine", min(f1, f_rel + 6), (0.04, 0.0, 0.0))
+
+
+def act_walk_briefcase(ch, f0, f1, ctx, to=None, face_yaw=None, speed=0.95, prop=None, offset=None):
+    """Walk while carrying a briefcase in the right hand."""
+    if prop is not None:
+        ch.attach(prop, "R", f0, f_off=f1, offset=offset)
+    ch.hand("R", f0, ch.M("R", 0.24, -0.02, 0.56))
+    ch.curl("R", f0, 0.90)
+    act_walk(ch, f0, f1, ctx, to=to, face_yaw=face_yaw, speed=speed, keep=("R",))
+
+
 ACTIONS = {"idle": act_idle, "talk": act_talk, "point": act_point, "think": act_think, "phone": act_phone,
            "hold": act_hold, "salute": act_salute, "shock": act_shock, "wave": act_wave, "slam": act_slam,
-           "nod": act_nod, "walk": act_walk, "pocket_grab": act_pocket_grab}
+           "nod": act_nod, "walk": act_walk, "pocket_grab": act_pocket_grab,
+           "cuffed": act_cuffed, "escort": act_escort, "argue": act_argue, "grab_collar": act_grab_collar,
+           "recoil": act_recoil, "knife_threat": act_knife_threat, "place_knife": act_place_knife,
+           "sit_nervous": act_sit_nervous, "sit_talk": act_sit_talk, "sit_shrug": act_sit_shrug,
+           "sit_write": act_sit_write, "sit_stamp": act_sit_stamp, "sit_inspect": act_sit_inspect,
+           "walk_briefcase": act_walk_briefcase}

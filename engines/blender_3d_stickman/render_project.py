@@ -128,9 +128,22 @@ def main():
     # ------------------------------------------------------------------ acting
     ctx = dict(fps=fps, props=S.props, anchors=S.anchors, chars=chars)
     expr = {n: c.get("expr", "neutral") for n, c in P["cast"].items()}
+    vis_keys = {n: SR.Keys(ch.mesh, n + "_vis") for n, ch in chars.items()}
+    for n in chars:
+        enter = P["cast"][n].get("enter_line")
+        if enter is not None and 0 < enter < len(tl["lines"]):
+            vis_keys[n].add("hide_render", 0, 0, 1.0, "CONSTANT")
     lines = tl["lines"]
     for i, ln in enumerate(lines):
         f0, f1 = ln["f0"], ln["f1"]
+        # Per-line visibility ("present": [...]) and hard-cut stage placement ("place": {name: {xy, yaw}})
+        pres = ln.get("present")
+        if pres is not None:
+            for name, kh in vis_keys.items():
+                kh.add("hide_render", 0, f0, 0.0 if name in pres else 1.0, "CONSTANT")
+        for name, pl in (ln.get("place") or {}).items():
+            if name in chars:
+                chars[name].teleport(f0, pl["xy"], math.radians(pl.get("yaw", 0.0)))
         for name, ch in chars.items():
             default = "talk" if ln.get("speaker") == name else "idle"
             specs = SP.action_list((ln.get("act") or {}).get(name, default))
@@ -140,10 +153,18 @@ def main():
                 do = spec.get("do", "idle")
                 fn = SR.ACTIONS.get(do, SR.act_idle)
                 kw = {}
-                if do == "walk":
+                if do in ("walk", "walk_briefcase"):
                     kw = dict(to=spec.get("to"), face_yaw=spec.get("face"), keep=tuple(spec.get("keep", ())))
-                elif do in ("phone", "hold", "pocket_grab"):
-                    pname = spec.get("prop", {"phone": "phone", "hold": "case_file", "pocket_grab": "atm_card"}[do])
+                    if do == "walk_briefcase":
+                        pname = spec.get("prop", "briefcase")
+                        kw.update(prop=S.props.get(pname), offset=SETS.GRIP_OFFSET.get(pname))
+                        kw.pop("keep", None)
+                elif do in ("phone", "hold", "pocket_grab", "cuffed", "knife_threat", "place_knife",
+                            "sit_write", "sit_inspect"):
+                    dflt_p = {"phone": "phone", "hold": "case_file", "pocket_grab": "case_file",
+                              "cuffed": "handcuffs", "knife_threat": "kitchen_knife", "place_knife": "kitchen_knife",
+                              "sit_write": "pen", "sit_inspect": "magnifying_glass"}[do]
+                    pname = spec.get("prop", dflt_p)
                     prop = S.props.get(pname)
                     kw = dict(prop=prop, offset=SETS.GRIP_OFFSET.get(pname))
                     if do == "phone":
@@ -151,8 +172,10 @@ def main():
                             kw["pick_from"] = tuple(prop.location)
                         if spec.get("tremble"):
                             kw["tremble"] = True
-                    if do == "pocket_grab":
+                    elif do == "pocket_grab":
                         kw["side"] = spec.get("side", "L")
+                    elif do == "knife_threat" and "tremble" in spec:
+                        kw["tremble"] = bool(spec["tremble"])
                 elif do == "point":
                     kw = dict(target=resolve_point(spec.get("at"), t, chars, S))
                 fn(ch, t, fe, ctx, **kw)
@@ -160,10 +183,54 @@ def main():
             if (ln.get("expr") or {}).get(name):
                 expr[name] = ln["expr"][name]
             ch.set_expression(f0, f1, expr[name])
-        sp = ln.get("speaker")
-        if sp in chars:
-            fs0, fs1 = ln["fs0"], ln["fs1"]
-            chars[sp].lipsync(fs0, fs1 + 1, tl["visemes"][fs0:fs1 + 1])
+
+        # Support mid-line shot overrides (e.g., fast 3-cut montage switching location & poses on sub-cuts)
+        cams = ln.get("camera") or []
+        if any(isinstance(c, dict) and (c.get("place") or c.get("present") or c.get("act") or c.get("expr")) for c in cams):
+            ln_shots = [sh for sh in tl["shots"] if sh["line"] == i]
+            for sh, spec in zip(ln_shots, cams):
+                if not isinstance(spec, dict):
+                    continue
+                sf0, sf1 = sh["f0"], sh["f1"]
+                if spec.get("present") is not None:
+                    for name, kh in vis_keys.items():
+                        kh.add("hide_render", 0, sf0, 0.0 if name in spec["present"] else 1.0, "CONSTANT")
+                for name, pl in (spec.get("place") or {}).items():
+                    if name in chars:
+                        chars[name].teleport(sf0, pl["xy"], math.radians(pl.get("yaw", 0.0)))
+                for name, act_sp in (spec.get("act") or {}).items():
+                    if name in chars:
+                        for sub in SP.action_list(act_sp):
+                            do = sub.get("do", "idle")
+                            fn = SR.ACTIONS.get(do, SR.act_idle)
+                            kw = {}
+                            if do in ("cuffed", "knife_threat"):
+                                pname = sub.get("prop", "handcuffs" if do == "cuffed" else "kitchen_knife")
+                                kw = dict(prop=S.props.get(pname), offset=SETS.GRIP_OFFSET.get(pname))
+                            fn(chars[name], sf0, sf1, ctx, **kw)
+                for name, ex in (spec.get("expr") or {}).items():
+                    if name in chars:
+                        chars[name].set_expression(sf0, sf1, ex)
+
+        # Lip-sync: single speaker or per-line lipsync list/ranges driven by voiceover visemes
+        fs0, fs1 = ln["fs0"], ln["fs1"]
+        ls = ln.get("lipsync")
+        if isinstance(ls, list):
+            for sp in ls:
+                if sp in chars:
+                    chars[sp].lipsync(fs0, fs1 + 1, tl["visemes"][fs0:fs1 + 1])
+        elif isinstance(ls, dict):
+            for sp, (u0, u1) in ls.items():
+                if sp in chars:
+                    a_f = fs0 + int((fs1 - fs0) * float(u0))
+                    b_f = fs0 + int((fs1 - fs0) * float(u1))
+                    chars[sp].lipsync(a_f, b_f + 1, tl["visemes"][a_f:b_f + 1])
+        else:
+            sp = ln.get("speaker")
+            if sp in chars:
+                chars[sp].lipsync(fs0, fs1 + 1, tl["visemes"][fs0:fs1 + 1])
+    for kh in vis_keys.values():
+        kh.flush()
     for ch in chars.values():
         ch.flush()
     log("acting keyed")
@@ -218,7 +285,23 @@ def main():
         ch.flush()
     log("eyes, blinks, lip-sync keyed")
 
-    # ------------------------------------------------------------------ animated scene props & lights
+    # ------------------------------------------------------------------ animated scene props, lights & day/night sky
+    active_shots = qa_shots if qa_shots is not None else tl["shots"]
+    day_val = scene.world.node_tree.nodes.get("day_mix") if scene.world and scene.world.node_tree else None
+    key_sun = bpy.data.objects.get("Key_Sun")
+    if day_val is not None or key_sun is not None:
+        for sh in active_shots:
+            is_day = sh.get("loc") == "street_day"
+            sf = sh["f0"]
+            if day_val is not None:
+                day_val.outputs[0].default_value = 1.0 if is_day else 0.0
+                day_val.outputs[0].keyframe_insert("default_value", frame=sf)
+            if key_sun is not None:
+                key_sun.data.energy = 2.8 if is_day else 1.25
+                key_sun.data.color = LD.lin("#FFF4E2") if is_day else LD.lin("#98B8FF")
+                key_sun.data.keyframe_insert("energy", frame=sf)
+                key_sun.data.keyframe_insert("color", frame=sf)
+
     anim = getattr(S, "animated", None) or {}
     if "patrol_lights" in anim:
         lamps = anim["patrol_lights"]
@@ -231,50 +314,82 @@ def main():
                     emi.inputs["Strength"].default_value = 12.0 if ((idx == 0) == left_on) else 0.6
                     emi.inputs["Strength"].keyframe_insert("default_value", frame=f)
             if pflash is not None:
-                pflash.data.energy = 260.0 if left_on else 170.0
+                pflash.data.energy = 260.0 if left_on else 190.0
+                pflash.data.color = LD.lin("#FF1828") if left_on else LD.lin("#2476FF")
                 pflash.data.keyframe_insert("energy", frame=f)
+                pflash.data.keyframe_insert("color", frame=f)
                 pflash.location.x = 2.05 if left_on else 2.75
                 pflash.keyframe_insert("location", frame=f)
-    if "hero_atm_card" in anim:
-        card = anim["hero_atm_card"]
-        base_loc = card.location.copy()
-        base_rot = card.rotation_euler.copy()
+
+    if "hero_visa_card" in anim:
+        vc = anim["hero_visa_card"]
         for f in range(1, N + 1, 3):
-            t = f / fps
-            card.location = (base_loc.x, base_loc.y, base_loc.z + 0.025 * math.sin(t * 2.4))
-            card.rotation_euler = (base_rot.x + 0.06 * math.sin(t * 1.7),
-                                   base_rot.y + 0.08 * math.cos(t * 1.3),
-                                   base_rot.z + 0.05 * math.sin(t * 1.1))
-            card.keyframe_insert("location", frame=f)
-            card.keyframe_insert("rotation_euler", frame=f)
-    if "hero_phone_call" in anim:
-        hp = anim["hero_phone_call"]
-        base_loc = hp.location.copy()
-        buzz_ts = [e["t"] for e in tl.get("events", []) if e["kind"] == "phone_buzz"]
-        for f in range(1, N + 1, 2):
             t = (f - 1) / fps
-            vib = any(0.0 <= t - bt <= 0.65 for bt in buzz_ts)
-            dx = 0.004 * (1 if (f % 4 == 0) else -1) if vib else 0.0
-            hp.location = (base_loc.x + dx, base_loc.y, base_loc.z)
-            hp.keyframe_insert("location", frame=f)
-    if "hero_dial_hand" in anim:
-        dh = anim["hero_dial_hand"]
-        kh = SR.Keys(dh, "hero_dial_hand_act")
-        # keypad button offsets in world space for 1 -> 1 -> 0
-        key_pos = {"dtmf1": Vector((-50.032, -0.042, 1.245)), "dtmf0": Vector((-50.002, -0.052, 1.158))}
-        rest_p = Vector((-49.94, -0.08, 1.15))
-        kh.vec("location", 1, rest_p, "BEZIER")
-        dtmf_ev = [e for e in tl.get("events", []) if e["kind"] in key_pos]
-        for e in dtmf_ev:
-            fc = SP.t2f(e["t"], fps)
-            tgt_p = key_pos[e["kind"]]
-            hover_p = tgt_p + Vector((0.02, -0.035, 0.0))
-            kh.vec("location", max(1, fc - 4), hover_p, "BEZIER")
-            kh.vec("location", fc, tgt_p, "BEZIER")
-            kh.vec("location", fc + 3, hover_p, "BEZIER")
-        if not dtmf_ev:
-            kh.vec("location", 1, key_pos["dtmf1"], "BEZIER")
-        kh.flush()
+            vc.rotation_euler = (math.radians(6.0 * math.sin(t * 2.0)), 0.0, t * 1.4)
+            vc.keyframe_insert("rotation_euler", frame=f)
+
+    if "hero_gavel" in anim and len(lines) > 8:
+        gv = anim["hero_gavel"]
+        vd = anim.get("visa_danger_card")
+        l9a, l9b = lines[8]["f0"], lines[8]["f1"]
+        imp = l9a + int((l9b - l9a) * 0.45)
+        for fr, ang in ((1, math.radians(-38)), (max(1, imp - 6), math.radians(-46)),
+                        (imp, math.radians(0)), (min(N, imp + 4), math.radians(-6)), (min(N, imp + 9), math.radians(0))):
+            gv.rotation_euler = (0.0, ang, 0.0)
+            gv.keyframe_insert("rotation_euler", frame=fr)
+        if vd is not None:
+            vk = SR.Keys(vd, "visa_danger_vis")
+            vk.add("hide_render", 0, 0, 1.0, "CONSTANT")
+            vk.add("hide_render", 0, imp, 0.0, "CONSTANT")
+            vk.flush()
+
+    if "hero_knife_glint" in anim:
+        gl = anim["hero_knife_glint"]
+        for f in range(1, N + 1, 2):
+            u = ((f % 26) / 26.0)
+            gl.location.x = -0.22 + 0.22 * u
+            gl.keyframe_insert("location", frame=f)
+
+    if "hero_stamp_block" in anim:
+        sb = anim["hero_stamp_block"]
+        fc = anim.get("hero_fukiso_card")
+        df = tl.get("drop_frame") or (lines[min(10, len(lines) - 1)]["f0"] + 12)
+        for fr, z in ((1, 1.50), (max(1, df - 6), 1.54), (df, 1.142), (min(N, df + 18), 1.48)):
+            sb.location.z = z
+            sb.keyframe_insert("location", frame=fr)
+        if fc is not None:
+            fk = SR.Keys(fc, "fukiso_vis")
+            fk.add("hide_render", 0, 0, 1.0, "CONSTANT")
+            fk.add("hide_render", 0, df, 0.0, "CONSTANT")
+            fk.flush()
+
+    if "hero_magnifier" in anim and len(lines) > 15:
+        mg = anim["hero_magnifier"]
+        l16a, l16b = lines[15]["f0"], lines[15]["f1"]
+        for k in range(10):
+            u = k / 9.0
+            fr = int(l16a + u * max(1, l16b - l16a))
+            mg.location = (-59.98 + 0.14 * math.sin(u * math.pi), -0.04 + 0.06 * u, 1.22)
+            mg.keyframe_insert("location", frame=fr)
+
+    if "hero_graze_knife" in anim:
+        gk = anim["hero_graze_knife"]
+        l7a = lines[6]["f0"] if len(lines) > 6 else 1
+        l7b = lines[6]["f1"] if len(lines) > 6 else N
+        gkk = SR.Keys(gk, "graze_knife_vis")
+        gkk.add("hide_render", 0, 0, 1.0, "CONSTANT")
+        gkk.add("hide_render", 0, l7a, 0.0, "CONSTANT")
+        gkk.add("hide_render", 0, l7b, 1.0, "CONSTANT")
+        gkk.flush()
+
+    for obj, line_idxs in anim.get("line_cards", ()):
+        ck = SR.Keys(obj, obj.name + "_vis")
+        ck.add("hide_render", 0, 0, 1.0, "CONSTANT")
+        for li in line_idxs:
+            if 0 <= li < len(lines):
+                ck.add("hide_render", 0, lines[li]["f0"], 0.0, "CONSTANT")
+                ck.add("hide_render", 0, lines[li]["f1"], 1.0, "CONSTANT")
+        ck.flush()
 
     LD.line_art(scene, color=P.get("ink", "#1B1820"), thickness=P.get("line_thickness"))
     log("line art on")

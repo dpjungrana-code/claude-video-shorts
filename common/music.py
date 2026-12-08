@@ -435,12 +435,51 @@ def _sfx_v3(kind, rng, seed):
         y = y * (t / t[-1]) ** 2 * (1 + 0.3 * np.sin(2 * np.pi * 7 * t))
         y[-int(0.02 * SR):] *= np.linspace(1, 0, int(0.02 * SR))
         return _norm(_st(_lp(y, 4000), 0.4, seed))
+    if kind == "knife_shing":                                     # sharp metallic blade glint / unsheathing shimmer, 0.75 s
+        n = int(0.75 * SR)
+        t = np.arange(n) / SR
+        scrape = AU.bandpass(rng.normal(0, 1, n), 3200, 9500) * _env(t, 0.002, 0.045) * 0.65
+        ring = np.zeros(n)
+        for f, amp, dec in ((2450.0, 1.0, 0.28), (3680.0, 0.72, 0.22), (5120.0, 0.48, 0.17), (6750.0, 0.28, 0.12)):
+            sweep = f * (1.0 + 0.03 * np.exp(-t / 0.06))
+            ring += amp * np.sin(2 * np.pi * np.cumsum(sweep) / SR) * _env(t, 0.004, dec)
+        y = scrape + ring * 0.55
+        return _norm(_st(y, 0.45, seed))
+    if kind == "gavel_slam":                                      # heavy wooden gavel strike + chamber tail, 0.95 s
+        from scipy import signal as _sig
+        n = int(0.95 * SR)
+        t = np.arange(n) / SR
+        wood = (np.sin(2 * np.pi * 320.0 * t) * _env(t, 0.0008, 0.045) * 0.9
+                + np.sin(2 * np.pi * 860.0 * t) * _env(t, 0.0005, 0.022) * 0.55)
+        thud = np.sin(2 * np.pi * np.cumsum(68.0 + 85.0 * np.exp(-t / 0.025)) / SR) * _env(t, 0.001, 0.14) * 1.1
+        crack = AU.bandpass(rng.normal(0, 1, n), 900, 4800) * _env(t, 0.0004, 0.015) * 0.75
+        dry = np.tanh(1.35 * (wood + thud + crack))
+        wet = _sig.fftconvolve(dry, AU.reverb_ir(0.8, seed=seed, decay=4.5)[:, 0])[:n]
+        return _norm(_st(dry * 0.78 + wet * 0.35, 0.3, seed))
+    if kind == "stamp_slam":                                      # heavy official ink-stamp slam onto file, 0.85 s
+        n = int(0.85 * SR)
+        t = np.arange(n) / SR
+        sub = np.sin(2 * np.pi * np.cumsum(55.0 + 75.0 * np.exp(-t / 0.03)) / SR) * _env(t, 0.001, 0.24) * 1.2
+        slap = AU.bandpass(rng.normal(0, 1, n), 700, 5200) * _env(t, 0.0004, 0.025) * 0.9
+        wood = np.sin(2 * np.pi * 240.0 * t) * _env(t, 0.0006, 0.035) * 0.65
+        return _norm(_st(np.tanh(1.4 * (sub + slap + wood)), 0.25, seed))
+    if kind == "pen_write":                                       # quick rhythmic pen-on-notebook scribbles, 1.1 s
+        n = int(1.1 * SR)
+        t = np.arange(n) / SR
+        y = np.zeros(n)
+        for t0, dur_s in ((0.05, 0.22), (0.36, 0.26), (0.72, 0.24)):
+            tt = t - t0
+            m = (tt >= 0) & (tt < dur_s)
+            if m.any():
+                scr = AU.bandpass(rng.normal(0, 1, int(m.sum())), 1800, 5600)
+                env = np.sin(np.pi * tt[m] / dur_s) ** 0.7 * (0.6 + 0.4 * np.sin(2 * np.pi * 28 * tt[m]))
+                y[m] += scr * env
+        return _norm(_st(y, 0.25, seed))
     return None
 
 
 def ambience(kind, dur, seed=9):
-    """Location bed (stereo, RMS 1/4): city street at night, apartment room tone with the city behind glass,
-    call-centre hum, or the near-silent hero stage."""
+    """Location bed (stereo, RMS 1/4): night city, daytime street, apartment room, interrogation/cell/office, or stage."""
     n = int(dur * SR) + 1
     rng = np.random.RandomState(seed)
     t = np.arange(n) / SR
@@ -452,10 +491,18 @@ def ambience(kind, dur, seed=9):
             c = rng.uniform(0, dur)
             g = np.exp(-((t - c) / 1.4) ** 2)
             y += (AU.lowpass(rng.normal(0, 1, n), 700) * g * 0.8)[:, None] * np.array([0.6 + 0.4 * (k % 2), 1.0 - 0.4 * (k % 2)])
+    elif kind == "city_day":
+        y = AU.lowpass(rng.normal(0, 1, (2, n)), 340).T * 0.55                        # lighter daytime traffic
+        y += AU.bandpass(rng.normal(0, 1, (2, n)), 600, 2400).T * 0.14 * AU.smooth_env(n, 0.5, rng, 0.3, 1)[:, None]
+        y += AU.wind(dur + 0.01, seed + 3)[:n] * 0.25
     elif kind == "room":
         y = AU.lowpass(rng.normal(0, 1, (2, n)), 140).T * 0.7                        # city through the glass
         y += np.sin(2 * np.pi * 50 * t)[:, None] * 0.04                               # fridge / mains hum
         y += AU.lowpass(rng.normal(0, 1, (2, n)), 3000).T * 0.03
+    elif kind == "interrogation":
+        y = (np.sin(2 * np.pi * 50 * t) + 0.35 * np.sin(2 * np.pi * 100 * t))[:, None] * 0.18   # fluorescent hum
+        y += AU.lowpass(rng.normal(0, 1, (2, n)), 120).T * 0.45
+        y += AU.bandpass(rng.normal(0, 1, (2, n)), 800, 2600).T * 0.025
     elif kind == "callcenter":
         y = (np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 120 * t) + 0.25 * np.sin(2 * np.pi * 180 * t))[:, None] * 0.5
         y = y + AU.bandpass(rng.normal(0, 1, (2, n)), 3000, 9000).T * 0.05 * (1 + 0.5 * np.sin(2 * np.pi * 0.3 * t))[:, None]
@@ -524,7 +571,8 @@ TRIM = dict(whoosh=0.8, whoosh_s=0.45, paper=0.9, chime=0.8, chime_s=0.7, thud=1
             paper_flip=0.8, marker=0.55, bass_drop=1.6, bass_hit=1.3, glitch=0.55, stinger=1.0, horror_riser=0.8,
             clock_tick=0.5, swell=0.5, check=0.6, cam_whoosh=0.75,
             mouse_click=0.55, bell_chime=0.55, phone_buzz=0.7, alarm=0.4, beep=0.4, radar_ping=0.45, card_slam=1.1,
-            glass_crack=0.55, buzzer=0.5, power_down=0.6, denied=0.5)
+            glass_crack=0.55, buzzer=0.5, power_down=0.6, denied=0.5,
+            knife_shing=0.75, gavel_slam=0.95, stamp_slam=0.85, pen_write=1.0)
 
 
 def resolve_cues(genre, cues):

@@ -1,119 +1,298 @@
 {
-  "title": "फुकुओकामा 'पुलिस'को फोन — एउटा ठगीको कथा",
+  "title": "फुकुओका केस — छुरी देखाएर धम्की, तर मुद्दा नै चलेन!",
   "channel": "@Dp Jung",
-  "note": "Illustrative (fictional) safety story. Fact used: Japanese police never ask for money by phone; emergency number 110.",
+  "note": "Real 20-line Fukuoka non-prosecution (不起訴) case story synced to custom_voiceover.mp4a via faster-whisper.",
   "aspect_ratio": "9:16",
   "fps": 30,
-  "duration": {"min": 60, "max": 62},
+  "duration": {"min": 60, "max": 85},
   "genre": "suspense_thriller",
   "set": "fukuoka_room",
   "mood": "night",
   "sky": {"top": "#070B1E", "horizon": "#19234A", "ground": "#0C1022", "ambient": 0.22, "stars": true},
   "line_thickness": 22,
-  "lead_in": 0.6,
-  "gap": 0.3,
-  "drop_gap": 0.62,
-  "tail": 1.4,
-  "drop_line": 5,
+  "lead_in": 0.5,
+  "gap": 0.25,
+  "drop_gap": 0.50,
+  "tail": 1.5,
+  "drop_line": 10,
   "voice": {
     "name": "ne-NP-SagarNeural",
-    "rate": "+0%",
-    "say_as": {"@Dp Jung": "डीपी जङ", "११०": "एक सय दश"}
+    "rate": "+6%",
+    "say_as": {"November": "नोभेम्बर", "Comment": "कमेन्ट", "share": "सेयर", "follow": "फलो"}
   },
-  "props": ["phone", "scammer_phone", "atm_card", "case_file", "coffee_cup"],
+  "props": ["kitchen_knife", "briefcase", "handcuffs", "notebook", "pen", "case_file", "magnifying_glass", "coffee_cup"],
   "glb": {},
   "cast": {
-    "ramesh": {"preset": "student", "glasses": true, "spawn": [-1.15, 1.62], "yaw": 180, "expr": "neutral"},
-    "officer": {"preset": "japanese_police", "spawn": [1.55, 2.52], "yaw": 0, "expr": "neutral", "enter_line": 7},
-    "scammer": {"preset": "scammer", "spawn": [30.0, -0.15], "yaw": 180, "expr": "angry"}
+    "man": {"preset": "nepali_man", "glasses": true, "spawn": [-0.35, -4.95], "yaw": 12, "expr": "scared"},
+    "girlfriend": {"preset": "nepali_woman", "spawn": [1.35, 2.15], "yaw": 15, "expr": "happy"},
+    "officer": {"preset": "japanese_police", "spawn": [0.45, -5.05], "yaw": -18, "expr": "determined"},
+    "prosecutor": {"preset": "prosecutor", "glasses": true, "spawn": [60.0, 0.92], "yaw": 0, "expr": "determined"}
   },
   "qa": [
-    {"line": 0, "at": 0.15, "move": "street_wide", "subject": "ramesh", "label": "Fukuoka Night Street + Patrol Car"},
-    {"line": 3, "at": 0.25, "move": "mcu", "subject": "ramesh", "label": "Moody 11PM Apartment (Phone at Ear)"},
-    {"line": 1, "at": 0.35, "move": "scammer_cutaway", "subject": "scammer", "label": "Dark Scammer Silhouette Cutaway"},
-    {"line": 6, "at": 0.45, "move": "hero_dial", "subject": "ramesh", "label": "Hero Prop ECU (110 Dial + Fingers)"}
+    {"line": 0, "at": 0.35, "move": "street_wide", "subject": "man", "counter": "officer", "loc": "street_night", "label": "Fukuoka Night Street + Patrol Car"},
+    {"line": 3, "at": 0.45, "move": "ots", "subject": "man", "counter": "girlfriend", "loc": "room", "label": "3D Apartment Argument (OTS)"},
+    {"line": 5, "at": 0.35, "move": "hero_knife", "subject": "man", "loc": "hero", "label": "ECU 5-Finger Hand Gripping Knife"},
+    {"line": 12, "at": 0.45, "move": "interrogation_wide", "subject": "man", "counter": "officer", "loc": "interrogation", "label": "3D Interrogation Room"}
   ],
   "lines": [
-    {"text": "फुकुओका, राति एघार बजे। नेपाली विद्यार्थी रमेशको फोन अचानक बज्यो।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": "idle", "scammer": {"do": "phone", "prop": "scammer_phone"}},
-     "expr": {"ramesh": "neutral", "scammer": "angry"}, "look": {"ramesh": "phone"},
-     "camera": ["street_wide", "drone_fly_in", "hero_call"],
-     "sfx": [{"kind": "phone_buzz", "at": 2.0, "repeat": 3, "every": 0.9, "gain": 0.72}]},
-
-    {"text": "उताबाट कडा आवाज आयो — म पुलिस बोल्दैछु, तिम्रो बैंक खाता अपराधमा प्रयोग भएको छ।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": {"do": "phone", "pick": true}, "scammer": {"do": "phone", "prop": "scammer_phone"}},
-     "expr": {"ramesh": "shocked", "scammer": "angry"}, "look": {"ramesh": "front"},
-     "camera": ["scammer_cutaway", "mcu"],
-     "sfx": [{"kind": "glitch", "at": 0.85, "gain": 0.38}, {"kind": "sweat_sting", "at": 2.3, "gain": 0.42}]},
-
-    {"text": "रमेशको मुटु ढुकढुक गर्न थाल्यो, हात काम्न थाल्यो।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": {"do": "walk", "to": [-0.35, 0.55], "face": 0, "keep": ["R"]}},
-     "expr": {"ramesh": "scared"},
-     "camera": ["eye_push", "dutch_tilt"],
-     "sfx": [{"kind": "heartbeat", "at": 0.1, "until_drop": true, "every": 0.78, "every_end": 0.40, "gain": 0.95}]},
-
-    {"text": "फोन गर्नेले धम्की दियो — अहिल्यै सबै पैसा सुरक्षित खातामा पठाऊ, नत्र आज रातै पक्राउ पर्छौ।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": {"do": "phone", "tremble": true}, "scammer": {"do": "phone", "prop": "scammer_phone"}},
-     "expr": {"ramesh": "worried", "scammer": "angry"},
-     "camera": ["orbit_360", "scammer_cutaway", "hero_atm"],
-     "sfx": [{"kind": "stinger", "at": 1.1, "gain": 0.45}, {"kind": "card_slam", "at": 3.4, "gain": 0.55}]},
-
-    {"text": "डराएको रमेशले खल्तीबाट एटीएम कार्ड निकाल्यो, र ढोकातिर हिँड्यो।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": [{"do": "pocket_grab", "prop": "atm_card", "side": "L", "dur": 1.0},
-                        {"do": "walk", "to": [0.55, 1.55], "keep": ["R"]}]},
-     "expr": {"ramesh": "worried"}, "look": {"ramesh": "door"},
-     "camera": ["low_angle", "tracking"],
-     "sfx": [{"kind": "sweat_sting", "at": 1.2, "gain": 0.38}]},
-
-    {"text": "तर ढोकामा पुग्नै लाग्दा उसलाई शंका लाग्यो — के साँचो पुलिसले फोनमा पैसा माग्छ र?",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": "shock"}, "expr": {"ramesh": "suspicious"},
-     "camera": ["eye_push", "dutch_tilt"]},
-
-    {"text": "उसले तुरुन्तै फोन काट्यो, र सिधै ११० मा फोन गर्यो।",
-     "speaker": "narrator", "focus": "ramesh",
-     "act": {"ramesh": "phone"}, "expr": {"ramesh": "determined"},
-     "camera": ["hero_dial", "medium"],
-     "sfx": [{"kind": "power_down", "at": 0.35, "gain": 0.55},
-             {"kind": "dtmf1", "at": 1.15, "gain": 0.60},
-             {"kind": "dtmf1", "at": 1.40, "gain": 0.60},
-             {"kind": "dtmf0", "at": 1.65, "gain": 0.62},
-             {"kind": "phone_buzz", "at": 2.25, "gain": 0.40}]},
-
-    {"text": "केही मिनेटमै फुकुओका प्रहरीका एक अधिकारी आइपुगे।",
-     "speaker": "narrator", "focus": "officer", "counter": "ramesh",
-     "act": {"officer": {"do": "walk", "to": [1.25, 1.35], "face": -105},
-             "ramesh": {"do": "walk", "to": [0.5, 1.5], "face": 78, "keep": ["R"]}},
-     "expr": {"ramesh": "surprised", "officer": "neutral"}, "look": {"ramesh": "officer", "officer": "ramesh"},
-     "camera": ["street_patrol", "wide"],
-     "sfx": [{"kind": "siren_jp", "at": 0.0, "gain": 0.55},
-             {"kind": "car_engine", "at": 0.2, "gain": 0.42},
-             {"kind": "door_slam", "at": 1.65, "gain": 0.65},
-             {"kind": "door_knock", "at": 2.15, "gain": 0.60}]},
-
-    {"text": "यो ठगी हो। जापानी प्रहरीले कहिल्यै फोनमा पैसा माग्दैन। धेरै विदेशी विद्यार्थी यस्तै जालमा पर्छन्।",
-     "speaker": "officer", "voice": "ne-NP-SagarNeural", "pitch": "-14Hz", "rate": "-4%",
-     "focus": "officer", "counter": "ramesh",
-     "act": {"officer": "talk", "ramesh": "nod"}, "expr": {"officer": "determined", "ramesh": "sad"},
-     "look": {"ramesh": "officer"},
-     "camera": ["ots", "medium", "mcu"]},
-
-    {"text": "याद राख्नुहोस् — फोनमा पुलिस भन्दैमा पैसा नपठाउनुहोस्, शंका लागे ११० मा फोन गर्नुहोस्।",
-     "speaker": "narrator", "focus": "ramesh", "counter": "officer",
-     "act": {"officer": "salute", "ramesh": "nod"}, "expr": {"officer": "happy", "ramesh": "happy"},
-     "camera": ["orbit_360", "high_angle"],
-     "sfx": [{"kind": "resolve_chord", "at": 0.1, "gain": 0.55}, {"kind": "chime_s", "at": 0.25, "gain": 0.4}]},
-
-    {"text": "जापानमा सुरक्षित रहने यस्ता कथाका लागि @Dp Jung लाई फलो गर्नुहोस्।",
-     "speaker": "narrator", "focus": "ramesh", "counter": "officer",
-     "act": {"ramesh": "wave", "officer": "wave"}, "expr": {"ramesh": "laugh", "officer": "happy"},
-     "look": {"ramesh": "camera", "officer": "camera"},
-     "camera": ["medium", "establish"],
-     "sfx": [{"kind": "bell_chime", "at": 0.4, "gain": 0.4}]}
+    {
+      "text": "प्रेमिकालाई छुरी देखाएर धम्की दिने एक नेपाली पुरुष फुकुओकामा पक्राउ परे — तर अन्तिममा जे भयो, तपाईंले सोच्नै सक्नुहुन्न!",
+      "speaker": "narrator", "loc": "street_night", "focus": "man", "counter": "officer",
+      "present": ["man", "officer"],
+      "place": {"man": {"xy": [-0.45, -4.95], "yaw": 16}, "officer": {"xy": [0.35, -5.10], "yaw": -20}},
+      "act": {"man": {"do": "cuffed", "prop": "handcuffs"}, "officer": "escort"},
+      "expr": {"man": "scared", "officer": "determined"},
+      "look": {"man": "camera", "officer": "man"},
+      "camera": [
+        {"move": "street_drone", "loc": "street_night"},
+        {"move": "street_arrest_dutch", "loc": "street_night", "freeze": true}
+      ],
+      "sfx": [{"kind": "siren_jp", "at": 0.0, "gain": 0.42}, {"kind": "stinger", "at": 2.1, "gain": 0.50}]
+    },
+    {
+      "text": "घटना November 1 को हो — फुकुओकामा बस्ने ३२ वर्षीय नेपाली पुरुष, कम्पनीमा काम गर्छन्।",
+      "speaker": "narrator", "loc": "street_day", "focus": "man",
+      "present": ["man"],
+      "place": {"man": {"xy": [128.2, -3.55], "yaw": -90}},
+      "act": {"man": {"do": "walk_briefcase", "to": [131.6, -3.55], "face": -90, "prop": "briefcase"}},
+      "expr": {"man": "neutral"},
+      "look": {"man": "front"},
+      "camera": [{"move": "day_tracking", "loc": "street_day"}, {"move": "day_medium", "loc": "street_day"}]
+    },
+    {
+      "text": "त्यस दिन उनकी ३४ वर्षीया नेपाली प्रेमिका उनको घर आएकी थिइन्।",
+      "speaker": "narrator", "loc": "room", "focus": "girlfriend", "counter": "man",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.35, 0.25], "yaw": 165}, "girlfriend": {"xy": [1.25, 1.95], "yaw": 28}},
+      "act": {"man": "wave", "girlfriend": {"do": "walk", "to": [0.65, 0.70], "face": 58}},
+      "expr": {"man": "happy", "girlfriend": "happy"},
+      "look": {"man": "girlfriend", "girlfriend": "man"},
+      "camera": [{"move": "window_push_in", "loc": "room"}, {"move": "establish", "loc": "room"}],
+      "sfx": [{"kind": "door_knock", "at": 0.25, "gain": 0.40}]
+    },
+    {
+      "text": "सानो कुरामा दुई जनाबीच झगडा सुरु भयो।",
+      "speaker": "narrator", "loc": "room", "focus": "man", "counter": "girlfriend",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.30, 0.30], "yaw": 105}, "girlfriend": {"xy": [0.68, 0.48], "yaw": -75}},
+      "act": {"man": "argue", "girlfriend": "argue"},
+      "expr": {"man": "angry", "girlfriend": "angry"},
+      "look": {"man": "girlfriend", "girlfriend": "man"},
+      "lipsync": ["man", "girlfriend"],
+      "camera": [
+        {"move": "ots", "subject": "man", "counter": "girlfriend", "loc": "room"},
+        {"move": "ots", "subject": "girlfriend", "counter": "man", "loc": "room"}
+      ]
+    },
+    {
+      "text": "झगडा चर्किंदै गयो — अनि उनले प्रेमिकाको ज्याकेट समाते...",
+      "speaker": "narrator", "loc": "room", "focus": "man", "counter": "girlfriend",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.08, 0.36], "yaw": 98}, "girlfriend": {"xy": [0.54, 0.44], "yaw": -82}},
+      "act": {"man": "grab_collar", "girlfriend": "recoil"},
+      "expr": {"man": "angry", "girlfriend": "shocked"},
+      "look": {"man": "girlfriend", "girlfriend": "man"},
+      "lipsync": ["man"],
+      "camera": [
+        {"move": "orbit_360", "subject": "man", "counter": "girlfriend", "loc": "room"},
+        {"move": "hero_jacket_grab", "subject": "man", "loc": "hero"}
+      ],
+      "sfx": [{"kind": "heartbeat", "at": 0.10, "until_line": 5, "every": 0.68, "every_end": 0.38, "gain": 0.90}]
+    },
+    {
+      "text": "...र भान्साको छुरी देखाउँदै नराम्रो धम्की दिए!",
+      "speaker": "narrator", "loc": "hero", "focus": "man",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.45, 0.85], "yaw": 120}, "girlfriend": {"xy": [0.58, 0.46], "yaw": -62}},
+      "act": {"man": {"do": "knife_threat", "prop": "kitchen_knife", "tremble": true}, "girlfriend": "shock"},
+      "expr": {"man": "angry", "girlfriend": "scared"},
+      "look": {"man": "girlfriend", "girlfriend": "man"},
+      "lipsync": ["man"],
+      "camera": [
+        {"move": "hero_knife", "subject": "man", "loc": "hero"},
+        {"move": "eye_push", "subject": "girlfriend", "loc": "room"}
+      ],
+      "sfx": [{"kind": "knife_shing", "at": 0.15, "gain": 0.85}, {"kind": "sweat_sting", "at": 1.3, "gain": 0.50}]
+    },
+    {
+      "text": "छुरी ज्याकेटमा मात्र लाग्यो — धन्य, महिलालाई चोट भने लागेन।",
+      "speaker": "narrator", "loc": "room", "focus": "girlfriend", "counter": "man",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.30, 0.45], "yaw": 100}, "girlfriend": {"xy": [0.58, 0.46], "yaw": -80}},
+      "act": {"man": {"do": "knife_threat", "prop": "kitchen_knife", "tremble": false}, "girlfriend": "idle"},
+      "expr": {"man": "worried", "girlfriend": "happy"},
+      "look": {"man": "girlfriend", "girlfriend": "camera"},
+      "camera": [
+        {"move": "hero_no_injury", "subject": "girlfriend", "loc": "hero"},
+        {"move": "medium", "subject": "girlfriend", "loc": "room"}
+      ],
+      "sfx": [{"kind": "check", "at": 1.4, "gain": 0.55}]
+    },
+    {
+      "text": "प्रहरी आयो, उनी पक्राउ परे — धम्की दिएको र छुरी देखाएको आरोपमा।",
+      "speaker": "narrator", "loc": "street_night", "focus": "officer", "counter": "man",
+      "present": ["man", "officer"],
+      "place": {"man": {"xy": [-0.55, -4.90], "yaw": 15}, "officer": {"xy": [0.35, -5.05], "yaw": -18}},
+      "act": {"man": {"do": "cuffed", "prop": "handcuffs"}, "officer": "escort"},
+      "expr": {"man": "scared", "officer": "determined"},
+      "look": {"man": "down", "officer": "man"},
+      "camera": [
+        {"move": "street_patrol", "loc": "street_night"},
+        {"move": "street_wide", "loc": "street_night"}
+      ],
+      "sfx": [
+        {"kind": "siren_jp", "at": 0.0, "gain": 0.65},
+        {"kind": "car_engine", "at": 0.2, "gain": 0.40},
+        {"kind": "door_slam", "at": 2.2, "gain": 0.72}
+      ]
+    },
+    {
+      "text": "जापानमा यस्तो केस भनेको सजाय मात्र होइन, भिसा नै खतरामा पर्ने कुरा हो।",
+      "speaker": "narrator", "loc": "stage", "focus": "man",
+      "present": [],
+      "act": {},
+      "expr": {},
+      "camera": [{"move": "stage_visa", "loc": "stage"}],
+      "sfx": [{"kind": "gavel_slam", "at": 1.45, "gain": 0.85}, {"kind": "stinger", "at": 1.50, "gain": 0.50}]
+    },
+    {
+      "text": "सबैले सोचे — अब उनको जापान बसाइ सकियो।",
+      "speaker": "narrator", "loc": "cell", "focus": "man",
+      "present": ["man"],
+      "place": {"man": {"xy": [30.0, -0.45], "yaw": 180}},
+      "act": {"man": "sit_nervous"},
+      "expr": {"man": "sad"},
+      "look": {"man": "down"},
+      "camera": [{"move": "cell_push", "subject": "man", "loc": "cell"}]
+    },
+    {
+      "text": "तर November 16 मा अभियोजन कार्यालयले अचम्मको निर्णय गर्‍यो — मुद्दा नै नचलाउने!",
+      "speaker": "narrator", "loc": "prosecutor", "focus": "prosecutor",
+      "present": ["prosecutor"],
+      "place": {"prosecutor": {"xy": [60.0, 0.92], "yaw": 0}},
+      "act": {"prosecutor": "sit_stamp"},
+      "expr": {"prosecutor": "determined"},
+      "look": {"prosecutor": "prosecutor_desk"},
+      "camera": [
+        {"move": "prosecutor_ext", "loc": "prosecutor"},
+        {"move": "hero_stamp", "loc": "hero"}
+      ],
+      "sfx": [{"kind": "paper_flip", "at": 0.25, "gain": 0.55}]
+    },
+    {
+      "text": "किन? के भएको थियो त्यस्तो? — यही हो अन्तिमसम्म हेर्नुपर्ने कुरा।",
+      "speaker": "narrator", "loc": "prosecutor", "focus": "man",
+      "present": ["man"],
+      "place": {"man": {"xy": [60.0, -0.25], "yaw": 0}},
+      "act": {"man": "shock"},
+      "expr": {"man": "shocked"},
+      "look": {"man": "camera"},
+      "camera": [{"move": "crash_zoom_q", "subject": "man", "loc": "prosecutor"}],
+      "sfx": [{"kind": "bell_chime", "at": 0.35, "gain": 0.45}]
+    },
+    {
+      "text": "पक्राउपछि उनले प्रहरीलाई आफैं भनेका थिए —",
+      "speaker": "narrator", "loc": "interrogation", "focus": "man", "counter": "officer",
+      "present": ["man", "officer"],
+      "place": {"man": {"xy": [90.0, -0.62], "yaw": 180}, "officer": {"xy": [90.0, 0.62], "yaw": 0}},
+      "act": {"man": "sit_nervous", "officer": {"do": "sit_write", "prop": "pen"}},
+      "expr": {"man": "worried", "officer": "determined"},
+      "look": {"man": "officer", "officer": "man"},
+      "camera": [{"move": "interrogation_wide", "subject": "man", "counter": "officer", "loc": "interrogation"}]
+    },
+    {
+      "text": "\"सानो कुरामा झगडा भयो; उनलाई चुप गराउन मैले छुरी हातमा लिएर मजाकमा त्यसो भनेको थिएँ।\"",
+      "speaker": "man", "loc": "interrogation", "focus": "man", "counter": "officer",
+      "present": ["man", "officer"],
+      "place": {"man": {"xy": [90.0, -0.62], "yaw": 180}, "officer": {"xy": [90.0, 0.62], "yaw": 0}},
+      "act": {"man": "sit_talk", "officer": {"do": "sit_write", "prop": "pen"}},
+      "expr": {"man": "worried", "officer": "suspicious"},
+      "look": {"man": "officer", "officer": "interrog_notes"},
+      "lipsync": ["man"],
+      "camera": [
+        {"move": "interrogation_mcu", "subject": "man", "loc": "interrogation"},
+        {"move": "interrogation_notes", "subject": "officer", "loc": "interrogation"}
+      ],
+      "sfx": [{"kind": "pen_write", "at": 1.8, "gain": 0.55}]
+    },
+    {
+      "text": "हो — उनको भनाइमा यो सब मजाक थियो, झगडा रोक्नलाई गरेको!",
+      "speaker": "narrator", "loc": "interrogation", "focus": "man", "counter": "officer",
+      "present": ["man", "officer"],
+      "place": {"man": {"xy": [90.0, -0.62], "yaw": 180}, "officer": {"xy": [90.0, 0.62], "yaw": 0}},
+      "act": {"man": "sit_shrug", "officer": "sit_nervous"},
+      "expr": {"man": "surprised", "officer": "suspicious"},
+      "look": {"man": "officer", "officer": "man"},
+      "lipsync": ["man"],
+      "camera": [{"move": "interrogation_ots", "subject": "man", "counter": "officer", "loc": "interrogation"}]
+    },
+    {
+      "text": "अभियोजन कार्यालयले पनि घटनापछिको अवस्था र प्रमाण हेरेर मुद्दा नचलाउने निर्णय गर्‍यो।",
+      "speaker": "narrator", "loc": "prosecutor", "focus": "prosecutor",
+      "present": ["prosecutor"],
+      "place": {"prosecutor": {"xy": [60.0, 0.92], "yaw": 0}},
+      "act": {"prosecutor": {"do": "sit_inspect", "prop": "magnifying_glass"}},
+      "expr": {"prosecutor": "determined"},
+      "look": {"prosecutor": "prosecutor_desk"},
+      "camera": [
+        {"move": "hero_magnifier", "loc": "hero"},
+        {"move": "prosecutor_desk", "subject": "prosecutor", "loc": "prosecutor"}
+      ],
+      "sfx": [{"kind": "paper_flip", "at": 1.6, "gain": 0.55}]
+    },
+    {
+      "text": "तर आजकाल यस्तै साना झगडाका घटना केस बनेर आइरहेका छन् — मजाक नै भए पनि छुरी देखाउने बित्तिकै प्रहरी केस बन्छ, मान्छे पक्राउ पर्छ।",
+      "speaker": "narrator", "loc": "room", "focus": "man", "counter": "girlfriend",
+      "hud": "मजाक = पनि प्रहरी केस!", "hud_bg": "&H001C10B8",
+      "present": ["man", "girlfriend"],
+      "place": {"man": {"xy": [-0.25, 0.35], "yaw": 105}, "girlfriend": {"xy": [0.65, 0.45], "yaw": -75}},
+      "act": {"man": "argue", "girlfriend": "recoil"},
+      "expr": {"man": "angry", "girlfriend": "scared"},
+      "look": {"man": "girlfriend", "girlfriend": "man"},
+      "camera": [
+        {"move": "dutch_tilt", "subject": "man", "counter": "girlfriend", "loc": "room"},
+        {"move": "hero_knife", "subject": "man", "loc": "hero"},
+        {"move": "street_patrol", "subject": "man", "counter": "officer", "loc": "street_night",
+         "present": ["man", "officer"],
+         "place": {"man": {"xy": [-0.50, -4.95], "yaw": 15}, "officer": {"xy": [0.35, -5.05], "yaw": -18}},
+         "act": {"man": {"do": "cuffed", "prop": "handcuffs"}, "officer": "escort"},
+         "expr": {"man": "scared", "officer": "determined"}}
+      ],
+      "sfx": [{"kind": "knife_shing", "at": 1.8, "gain": 0.72}, {"kind": "siren_jp", "at": 3.4, "gain": 0.45}]
+    },
+    {
+      "text": "त्यसैले रिस उठेको बेला हातमा केही उठाउनु अघि दश पटक सोच्नुहोस्।",
+      "speaker": "narrator", "loc": "room", "focus": "man",
+      "present": ["man"],
+      "place": {"man": {"xy": [-1.05, 1.55], "yaw": 180}},
+      "act": {"man": {"do": "place_knife", "prop": "kitchen_knife"}},
+      "expr": {"man": "thinking"},
+      "look": {"man": "counter"},
+      "camera": [{"move": "medium", "subject": "man", "loc": "room"}],
+      "sfx": [{"kind": "resolve_chord", "at": 0.25, "gain": 0.48}]
+    },
+    {
+      "text": "तपाईंलाई के लाग्छ — मजाकमा गरेको भनेर मुद्दा नचल्नु ठिक हो कि होइन? Comment मा लेख्नुहोस्!",
+      "speaker": "narrator", "loc": "street_day", "focus": "man",
+      "hud": "ठिक / होइन · Comment मा लेख्नुहोस्!", "hud_bg": "&H00482410",
+      "present": ["man"],
+      "place": {"man": {"xy": [130.0, -3.55], "yaw": 0}},
+      "act": {"man": "talk"},
+      "expr": {"man": "thinking"},
+      "look": {"man": "camera"},
+      "camera": [{"move": "day_medium", "subject": "man", "loc": "street_day"}]
+    },
+    {
+      "text": "यस्ता घटना नदोहोरिऊन् भनेर यो भिडियो साथीहरूलाई share गर्नुहोस् — यस्तै जानकारीका लागि follow गर्न नबिर्सिनुहोस्।",
+      "speaker": "narrator", "loc": "street_day", "focus": "man",
+      "hud": "Share & Follow · @Dp Jung", "hud_bg": "&H00381C12",
+      "present": ["man"],
+      "place": {"man": {"xy": [130.0, -3.55], "yaw": 0}},
+      "act": {"man": "wave"},
+      "expr": {"man": "happy"},
+      "look": {"man": "camera"},
+      "camera": [{"move": "day_pullback", "subject": "man", "loc": "street_day"}],
+      "sfx": [{"kind": "bell_chime", "at": 0.45, "gain": 0.42}]
+    }
   ]
 }

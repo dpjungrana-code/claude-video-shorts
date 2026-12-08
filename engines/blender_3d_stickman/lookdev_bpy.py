@@ -459,10 +459,40 @@ def gradient_sky(scene, top="#2E3566", horizon="#F3B8A5", ground="#3A3550", ambi
         L.new(st_m.outputs["Value"], sock(st_mix.inputs, "Factor", "VALUE"))
         L.new(sky_col, sock(st_mix.inputs, "A", "RGBA"))
         sock(st_mix.inputs, "B", "RGBA").default_value = (0.90, 0.94, 1.0, 1.0)
-        L.new(sock(st_mix.outputs, "Result", "RGBA"), bg_cam.inputs["Color"])
+        night_cam = sock(st_mix.outputs, "Result", "RGBA")
     else:
-        L.new(sky_col, bg_cam.inputs["Color"])
-    L.new(sky_col, bg_amb.inputs["Color"])
+        night_cam = sky_col
+
+    # Daytime Fukuoka sky gradient blended by Value node "day_mix" (0 = night, 1 = day)
+    day_ramp = N.new("ShaderNodeValToRGB")
+    dcr = day_ramp.color_ramp
+    dcr.interpolation = "EASE"
+    dcr.elements[0].position, dcr.elements[0].color = 0.40, lin4("#8BB0D6")
+    dcr.elements[1].position, dcr.elements[1].color = 1.0, lin4("#3A7FD5")
+    de = dcr.elements.new(0.52)
+    de.color = lin4("#CCE8FF")
+    L.new(mapr.outputs["Result"], day_ramp.inputs["Fac"])
+
+    day_val = N.new("ShaderNodeValue")
+    day_val.name = day_val.label = "day_mix"
+    day_val.outputs[0].default_value = 0.0
+
+    cam_blend = N.new("ShaderNodeMix")
+    cam_blend.data_type = "RGBA"
+    cam_blend.blend_type = "MIX"
+    L.new(day_val.outputs[0], sock(cam_blend.inputs, "Factor", "VALUE"))
+    L.new(night_cam, sock(cam_blend.inputs, "A", "RGBA"))
+    L.new(day_ramp.outputs["Color"], sock(cam_blend.inputs, "B", "RGBA"))
+    L.new(sock(cam_blend.outputs, "Result", "RGBA"), bg_cam.inputs["Color"])
+
+    amb_blend = N.new("ShaderNodeMix")
+    amb_blend.data_type = "RGBA"
+    amb_blend.blend_type = "MIX"
+    L.new(day_val.outputs[0], sock(amb_blend.inputs, "Factor", "VALUE"))
+    L.new(sky_col, sock(amb_blend.inputs, "A", "RGBA"))
+    L.new(day_ramp.outputs["Color"], sock(amb_blend.inputs, "B", "RGBA"))
+    L.new(sock(amb_blend.outputs, "Result", "RGBA"), bg_amb.inputs["Color"])
+
     L.new(lp.outputs["Is Camera Ray"], mix.inputs["Fac"])
     L.new(bg_amb.outputs["Background"], mix.inputs[1])
     L.new(bg_cam.outputs["Background"], mix.inputs[2])
