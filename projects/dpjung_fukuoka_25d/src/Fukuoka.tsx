@@ -48,7 +48,9 @@ export const makeFilm = (tl: Timeline): Film => ({
 
 export const Fukuoka: React.FC<Timeline> = (tl) => {
   const ready = useFonts(); // signs and subtitles are painted with the bundled Noto fonts: wait for them
-  const film = useMemo(() => makeFilm(tl), [tl]);
+  // the props object is new on every render: key the film (and so the world, built once per tab) on the timeline's
+  // stable contents, never on the props object, or every frame would rebuild all six sets
+  const film = useMemo(() => makeFilm(tl), [tl.shots, tl.words, tl.lines, tl.flash, tl.xfade, tl.qaFrames, tl.qaSequence, tl.renderFps, tl.post]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ready) return null;
   return <Short film={film} />;
 };
@@ -56,5 +58,10 @@ export const Fukuoka: React.FC<Timeline> = (tl) => {
 export const calculateMetadata: CalculateMetadataFunction<Timeline> = ({ props }) => {
   validate(props);
   const qaFrames = props.shots.map((s) => ({ id: s.id, key: s.key, label: s.label, frame: Math.min(s.b - 1, s.a + Math.round(0.6 * (s.b - s.a))) }));
-  return { durationInFrames: props.frames, fps: props.fps, width: props.width, height: props.height, props: { ...props, qaFrames } };
+  // QA sequence: one output frame per shot (see Timeline.qaSequence)
+  if (props.qaSequence) return { durationInFrames: qaFrames.length, fps: props.fps, width: props.width, height: props.height, props: { ...props, qaFrames } };
+  // FAST_MODE: render at renderFps (24) over the same duration; story frames are mapped in useStoryFrame
+  const fps = props.renderFps && props.renderFps !== props.fps ? props.renderFps : props.fps;
+  const durationInFrames = fps === props.fps ? props.frames : Math.ceil((props.frames * fps) / props.fps - 1e-6);
+  return { durationInFrames, fps, width: props.width, height: props.height, props: { ...props, qaFrames } };
 };

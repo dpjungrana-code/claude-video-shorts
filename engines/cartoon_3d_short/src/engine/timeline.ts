@@ -1,6 +1,8 @@
 // The timeline contract between the Python pipeline (engines/cartoon_3d_short/pipeline.py `prepare`) and Remotion.
 // pipeline.py writes it from the project.json + the Whisper-aligned voiceover; the composition receives it as its
 // input props, so the picture, subtitles and mix all run on the same word timings (zero drift).
+import { useCurrentFrame, useVideoConfig } from "remotion";
+
 export type TLWord = { w: string; t0: number; t1: number; s: number };
 export type TLLine = { i: number; text: string; t0: number; t1: number; f0: number; f1: number };
 export type TLShot = { id: number; key: string; loc: string; line: number; a: number; b: number; label: string };
@@ -14,6 +16,11 @@ export type Timeline = {
   xfade: Record<string, number>;
   /** frames the QA contact sheet renders (one representative frame per shot); filled by calculateMetadata */
   qaFrames?: { id: number; key: string; frame: number; label: string }[];
+  /** output frame rate when it differs from `fps` (FAST_MODE renders 24 fps): the story stays on the timeline's frames */
+  renderFps?: number;
+  /** QA: the composition is qaFrames.length frames long and output frame i shows qaFrames[i] (one still per shot,
+   *  rendered by renderFrames so each browser tab stays loaded across many stills) */
+  qaSequence?: boolean;
   /** test switches (stills only) */
   post?: Partial<{ ink: boolean; lens: boolean; bloom: boolean; grade: boolean; dpr: number; overlays: boolean }>;
 };
@@ -45,4 +52,15 @@ export const wordTime = (tl: Timeline, li: number, sub: string, nth = 0, edge: "
   if (w) return w[edge];
   const L = tl.lines[li];
   return L ? L.t0 + 0.5 * (L.t1 - L.t0) : 0;
+};
+
+/** the timeline (story) frame shown at the current output frame: identical at the timeline's fps; at another output
+ *  rate (FAST_MODE 24 fps) the nearest story frame, so every shot, word and cut keeps its time */
+export const storyFrame = (f: number, tl: Timeline, outFps: number) => {
+  if (tl.qaSequence && tl.qaFrames?.length) return tl.qaFrames[Math.max(0, Math.min(tl.qaFrames.length - 1, f))].frame;
+  return outFps === tl.fps ? f : Math.max(0, Math.min(tl.frames - 1, Math.round((f * tl.fps) / outFps)));
+};
+export const useStoryFrame = (tl: Timeline) => {
+  const f = useCurrentFrame(), { fps } = useVideoConfig();
+  return storyFrame(f, tl, fps);
 };

@@ -7,7 +7,7 @@
 // Generic: a project supplies a `Film` (world factory + layers + flash); overlays (subtitles, watermark, CTA) sit on top.
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
-import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, useVideoConfig } from "remotion";
 import { ThreeCanvas } from "@remotion/three";
 import { useThree } from "@react-three/fiber";
 import { EffectComposer } from "@react-three/postprocessing";
@@ -16,7 +16,7 @@ import { InkPass, InkOptions, noInkFallback } from "./ink";
 import { LensBlur } from "./lensblur";
 import { GradeEffect, GRADES, gradeFor } from "./grade";
 import { LightName } from "./lights";
-import { Timeline } from "./timeline";
+import { Timeline, useStoryFrame } from "./timeline";
 import { Subtitles, Watermark, CTA } from "./Overlay";
 
 /** what a project's world returns after posing a frame */
@@ -43,7 +43,7 @@ const makeBloom = () => {
 const fwd = new THREE.Vector3();
 
 const Inner: React.FC<{ id: number; film: Film }> = ({ id, film }) => {
-  const f = useCurrentFrame();
+  const f = useStoryFrame(film.tl);
   const { camera, scene } = useThree();
   const world = useMemo(() => film.makeWorld(), [film]);
   const on = film.tl.post ?? {};
@@ -98,7 +98,7 @@ const ShotView: React.FC<{ id: number; film: Film; alpha: number }> = ({ id, fil
 };
 
 export const Short: React.FC<{ film: Film }> = ({ film }) => {
-  const f = useCurrentFrame();
+  const f = useStoryFrame(film.tl);
   const flash = film.flashAt(f);
   const overlays = film.tl.post?.overlays !== false;
   return (

@@ -41,7 +41,15 @@ A project (e.g. `projects/dpjung_fukuoka_25d/`) supplies `project.json` (lines, 
 cuts on, SFX) and `src/` (signs, painted textures, sets, shots, world, composition).
 
 ## Run
-Colab (T4): `colab/render_cartoon_3d.ipynb` (`MODE = "QA"` → `qa_all_shots.png`, `MODE = "FULL"` → final MP4).
+Colab (L4 / T4): `colab/render_cartoon_3d.ipynb` (`MODE = "QA"` → `qa_all_shots.png`, `MODE = "FULL"` → final MP4).
+Setup registers the NVIDIA EGL ICD (`/usr/share/glvnd/egl_vendor.d/10_nvidia.json` → `libEGL_nvidia.so.0`), then
+`render.mjs gpu` prints the WebGL renderer Chrome really gets (`WEBGL_debug_renderer_info`) and a warm s/frame
+benchmark; it stops rather than fall back to SwiftShader unless `ALLOW_CPU_FALLBACK`. `FAST_MODE` renders 24 fps at
+720×1280 (`--fps 24 --scale 2/3`) and `pipeline.py finish --upscale 1080x1920` upscales with lanczos.
+
+Speed notes: the project is bundled once (`render.mjs bundle`) and every step reuses it; one browser per run;
+QA stills are one "QA sequence" (output frame i = shot i) rendered by `renderFrames`, so each tab builds the world
+once instead of once per still; out-of-memory crashes retry with fewer tabs.
 
 Local:
 ```
@@ -51,10 +59,12 @@ python3 engines/cartoon_3d_short/pipeline.py selftest
 python3 engines/cartoon_3d_short/pipeline.py prepare --project projects/dpjung_fukuoka_25d/project.json \
         --work <drive>/claude_video_shorts_media/dpjung_fukuoka_case --build build/fk25d
 python3 engines/cartoon_3d_short/pipeline.py fonts --public build/public
-node engines/cartoon_3d_short/scripts/render.mjs stills --timeline build/fk25d/timeline.json --out build/fk25d/stills
+node engines/cartoon_3d_short/scripts/render.mjs bundle --out build/bundle --public build/public
+node engines/cartoon_3d_short/scripts/render.mjs gpu    --bundle build/bundle
+node engines/cartoon_3d_short/scripts/render.mjs stills --bundle build/bundle --timeline build/fk25d/timeline.json --out build/fk25d/stills
 python3 engines/cartoon_3d_short/pipeline.py qa --build build/fk25d --stills build/fk25d/stills --out build/fk25d/qa_all_shots.png
 python3 engines/cartoon_3d_short/pipeline.py mix --project projects/dpjung_fukuoka_25d/project.json --build build/fk25d
-node engines/cartoon_3d_short/scripts/render.mjs full --timeline build/fk25d/timeline.json --out build/fk25d/video.mp4
-python3 engines/cartoon_3d_short/pipeline.py finish --build build/fk25d --video build/fk25d/video.mp4 --out build/fk25d/final.mp4
+node engines/cartoon_3d_short/scripts/render.mjs full --bundle build/bundle --timeline build/fk25d/timeline.json --out build/fk25d/video.mp4 --fps 24 --scale 2/3
+python3 engines/cartoon_3d_short/pipeline.py finish --build build/fk25d --video build/fk25d/video.mp4 --out build/fk25d/final.mp4 --upscale 1080x1920
 ```
 `npm run studio` opens Remotion Studio on the estimated default timeline.

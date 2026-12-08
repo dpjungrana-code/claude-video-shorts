@@ -3,8 +3,8 @@
 // closing "@Dp Jung" call to action. Everything is timed from the Whisper-aligned words in the timeline (same words
 // the mix uses), so the last subtitle ends exactly with the voice.
 import React from "react";
-import { AbsoluteFill, useCurrentFrame } from "remotion";
-import { Timeline, chunks, TLWord } from "./timeline";
+import { AbsoluteFill } from "remotion";
+import { Timeline, chunks, TLWord, useStoryFrame } from "./timeline";
 import { DEV_STACK, LATIN_STACK } from "./fonts";
 
 const INK = "#140f14", YELLOW = "#ffe21a";
@@ -25,7 +25,7 @@ const Outlined: React.FC<{ parts: { text: string; color: string }[]; size: numbe
 };
 
 export const Subtitles: React.FC<{ tl: Timeline }> = ({ tl }) => {
-  const f = useCurrentFrame(), t = f / tl.fps;
+  const f = useStoryFrame(tl), t = f / tl.fps;
   const caps = React.useMemo(() => chunks(tl.words), [tl.words]);
   let cur: TLWord[] | null = null, start = 0;
   for (let i = 0; i < caps.length; i++) {
@@ -59,7 +59,7 @@ export const Watermark: React.FC<{ tl: Timeline }> = ({ tl }) => {
 
 /** closing call to action: a card during the last line, then centre-screen in the tail after the voice */
 export const CTA: React.FC<{ tl: Timeline }> = ({ tl }) => {
-  const f = useCurrentFrame(), t = f / tl.fps, s = tl.width / 1080;
+  const f = useStoryFrame(tl), t = f / tl.fps, s = tl.width / 1080;
   const last = tl.lines[tl.lines.length - 1];
   if (!last || t < last.t0) return null;
   const tail = t >= tl.voice_end + 0.1 && tl.duration - tl.voice_end > 0.7;

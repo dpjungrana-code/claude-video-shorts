@@ -330,13 +330,20 @@ def finish(a):
     D = tl["duration"]
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     tmp = a.out + ".tmp.mp4"
-    subprocess.run([FFMPEG, "-v", "error", "-y", "-i", a.video, "-i", mixw, "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.4f" % D,
-                    "-movflags", "+faststart", tmp], check=True)
+    if a.upscale:
+        # FAST_MODE: rendered at 720x1280 -> 1080x1920 with lanczos (NVENC on the GPU when ffmpeg has it)
+        w, h = (int(v) for v in a.upscale.lower().split("x"))
+        venc = ASC.pick_encoder() + ["-pix_fmt", "yuv420p", "-vf", "scale=%d:%d:flags=lanczos" % (w, h)]
+        print("finish: upscaling to %dx%d (lanczos, %s)" % (w, h, venc[1]))
+    else:
+        venc = ["-c:v", "copy"]
+    subprocess.run([FFMPEG, "-v", "error", "-y", "-i", a.video, "-i", mixw, "-map", "0:v:0", "-map", "1:a:0"] + venc +
+                   ["-c:a", "aac", "-b:a", "256k", "-ar", "48000", "-t", "%.4f" % D, "-movflags", "+faststart", tmp],
+                   check=True)
     os.replace(tmp, a.out)
     vd, ad = _probe_dur(a.out, "v:0"), _probe_dur(a.out, "a:0")
     print("final: %s  video %.3f s  audio %.3f s  timeline %.3f s" % (a.out, vd or -1, ad or -1, D))
-    if vd is None or ad is None or abs(vd - D) > 1.5 / tl["fps"] or abs(ad - D) > 0.05:
+    if vd is None or ad is None or abs(vd - D) > 0.07 or abs(ad - D) > 0.05:
         raise SystemExit("FINISH: duration mismatch (video %s / audio %s / timeline %.3f)" % (vd, ad, D))
     st = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-i", a.out, "-af", "ebur128=peak=true", "-f", "null", "-"],
                         capture_output=True, text=True).stderr
@@ -400,6 +407,7 @@ def main():
     p.add_argument("--build", required=True)
     p.add_argument("--video", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--upscale", default="", help="e.g. 1080x1920: lanczos upscale of a FAST_MODE render")
     sub.add_parser("selftest")
     a = ap.parse_args()
     {"prepare": prepare, "fonts": fonts, "mix": mix, "qa": qa, "finish": finish, "selftest": selftest}[a.cmd](a)
