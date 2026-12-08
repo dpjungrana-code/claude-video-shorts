@@ -1,0 +1,34 @@
+{
+  "name": "claude-video-shorts",
+  "private": true,
+  "description": "@Dp Jung 2.5D cartoon shorts: 2D cards in a painted three.js world, rendered with Remotion (engines/cartoon_3d_short).",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "studio": "remotion studio engines/cartoon_3d_short/src/index.ts",
+    "bundle": "remotion bundle engines/cartoon_3d_short/src/index.ts --out-dir build/remotion-bundle",
+    "check:signs": "tsx engines/cartoon_3d_short/scripts/check-shots.ts",
+    "stills": "node engines/cartoon_3d_short/scripts/render.mjs stills",
+    "render": "node engines/cartoon_3d_short/scripts/render.mjs full"
+  },
+  "dependencies": {
+    "@react-three/fiber": "9.1.2",
+    "@react-three/postprocessing": "3.0.4",
+    "@remotion/bundler": "4.0.290",
+    "@remotion/cli": "4.0.290",
+    "@remotion/renderer": "4.0.290",
+    "@remotion/three": "4.0.290",
+    "postprocessing": "6.37.2",
+    "react": "19.0.0",
+    "react-dom": "19.0.0",
+    "remotion": "4.0.290",
+    "three": "0.175.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/react": "19.0.10",
+    "@types/three": "0.175.0",
+    "tsx": "4.19.3",
+    "typescript": "5.8.3"
+  }
+}

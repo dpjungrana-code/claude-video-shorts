@@ -1,0 +1,48 @@
+// The timeline contract between the Python pipeline (engines/cartoon_3d_short/pipeline.py `prepare`) and Remotion.
+// pipeline.py writes it from the project.json + the Whisper-aligned voiceover; the composition receives it as its
+// input props, so the picture, subtitles and mix all run on the same word timings (zero drift).
+export type TLWord = { w: string; t0: number; t1: number; s: number };
+export type TLLine = { i: number; text: string; t0: number; t1: number; f0: number; f1: number };
+export type TLShot = { id: number; key: string; loc: string; line: number; a: number; b: number; label: string };
+export type Timeline = {
+  project: string; brand: string; fps: number; frames: number; duration: number; width: number; height: number;
+  lines: TLLine[]; words: TLWord[]; shots: TLShot[];
+  drop_frame: number | null; drop_time: number | null; voice_end: number; own_voice: boolean; estimated: boolean;
+  /** white flash frames after the hook (upstream FLASH_AT) */
+  flash: number[];
+  /** crossfade length (frames) into a shot, by shot id */
+  xfade: Record<string, number>;
+  /** frames the QA contact sheet renders (one representative frame per shot); filled by calculateMetadata */
+  qaFrames?: { id: number; key: string; frame: number; label: string }[];
+  /** test switches (stills only) */
+  post?: Partial<{ ink: boolean; lens: boolean; bloom: boolean; grade: boolean; dpr: number; overlays: boolean }>;
+};
+
+export const PUNCT = "।,!?—.:;";
+/** 1-3 word caption chunks; break after punctuation and at line ends (same rule as the ASS subtitles of the Blender
+ *  engine: audio_sub_composer.chunks) */
+export const chunks = (words: TLWord[], wmax = 3, maxChars = 18) => {
+  const caps: TLWord[][] = [];
+  let cur: TLWord[] = [];
+  words.forEach((w, i) => {
+    cur.push(w);
+    const L = cur.reduce((a, x) => a + x.w.length, 0);
+    const nxtLine = i + 1 < words.length && words[i + 1].s !== w.s;
+    const punct = PUNCT.includes(w.w.slice(-1));
+    if (punct || nxtLine || cur.length >= wmax || L > maxChars) { caps.push(cur); cur = []; }
+  });
+  if (cur.length) caps.push(cur);
+  return caps;
+};
+
+/** strip punctuation for word matching */
+const bare = (s: string) => s.replace(/[।,!?—.:;"'“”‘’()…\-]/g, "");
+/** time (s) of the first word of line `li` that starts with `sub` (nth match); falls back to a fraction of the line */
+export const wordTime = (tl: Timeline, li: number, sub: string, nth = 0, edge: "t0" | "t1" = "t0") => {
+  const ws = tl.words.filter((w) => w.s === li);
+  const hits = ws.filter((w) => bare(w.w).startsWith(bare(sub)));
+  const w = hits[Math.min(nth, hits.length - 1)];
+  if (w) return w[edge];
+  const L = tl.lines[li];
+  return L ? L.t0 + 0.5 * (L.t1 - L.t0) : 0;
+};

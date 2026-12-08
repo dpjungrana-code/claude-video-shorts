@@ -67,3 +67,8 @@ node_modules/
 venv/
 .DS_Store
 Thumbs.db
+
+# --- cartoon_3d_short: upstream reference binaries stay out of the public repo --------
+engines/cartoon_3d_short/upstream/references/frames/
+engines/cartoon_3d_short/upstream/references/sheets/
+public/

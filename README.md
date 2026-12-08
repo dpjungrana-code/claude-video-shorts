@@ -8,6 +8,11 @@ Rendered for free on a Google Colab T4.
 **Open in Colab:** `colab/render_blender_3d.ipynb` →
 https://colab.research.google.com/github/dpjungrana-code/claude-video-shorts/blob/main/colab/render_blender_3d.ipynb
 
+**2.5D cartoon engine (new):** 2D illustrated characters in a painted 3D world, Remotion + three.js, built on the MIT
+skill mromidev/claude-animated-shorts — see `engines/cartoon_3d_short/README.md`. First project:
+`projects/dpjung_fukuoka_25d/` (the 20-line Fukuoka 不起訴 case). Colab: `colab/render_cartoon_3d.ipynb` →
+https://colab.research.google.com/github/dpjungrana-code/claude-video-shorts/blob/main/colab/render_cartoon_3d.ipynb
+
 ## Layout
 ```
 engines/blender_3d_stickman/
@@ -20,8 +25,11 @@ engines/blender_3d_stickman/
   shot_plan.py             shot list + sound events (shared by Blender and the mixer)
   render_project.py        Blender entry: timeline.json -> frames (QA / FULL)
   audio_sub_composer.py    VO, 4-track mix, Devanagari ASS subtitles, watermark, encode, contact sheet
+engines/cartoon_3d_short/   2.5D engine: Remotion + three.js (src/), pipeline.py, scripts/, upstream/ (MIT skill docs)
+projects/dpjung_fukuoka_25d/ project.json + src/ (signs, textures, sets, shots, world, composition)
 common/                    reusable helpers copied from claude_video (TTS/alignment, SFX, music beds, mastering, fonts)
-colab/render_blender_3d.ipynb   1-click Colab T4 notebook
+colab/render_blender_3d.ipynb   1-click Colab T4 notebook (Blender stickman)
+colab/render_cartoon_3d.ipynb   1-click Colab T4 notebook (2.5D cartoon: QA contact sheet / FULL render)
 projects/<name>/project.json    one video = one project.json
 tools/fetch_cc0_glb.py     one-time CC0 furniture/prop cache (Poly Haven -> .glb in Drive)
 tools/blender_probe.py     checks Eevee + Line Art can render on this machine / GPU
@@ -49,4 +57,4 @@ blender -b --factory-startup --python-exit-code 1 -P engines/blender_3d_stickman
 Target: Blender 4.2 LTS (the notebook pins 4.2.23). On Colab the setup cell benchmarks the renderer paths and picks
 Eevee on the T4 (NVIDIA EGL), else Cycles on the T4; it prints the GPU used and the FULL render estimate per `SPEED`.
 
-Public repo: code and scripts only. Media, `.blend`, `.glb`, keys and `.env` are ignored by `.gitignore`.
+Public repo: code and scripts only. Media, `.blend`, `.glb`, `node_modules/`, `build/`, keys and `.env` are ignored by `.gitignore`.

@@ -478,6 +478,23 @@ def _sfx_v3(kind, rng, seed):
     return None
 
 
+def as_stereo(y, n=None):
+    """Any bed/clip -> float64 (n, 2).  Mono (n,), (n, 1) and channel-first (2, n) all become (n, 2), so no caller can
+    hit a mono/stereo broadcast error when it mixes beds into the stereo bus."""
+    y = np.asarray(y, np.float64)
+    if y.ndim == 1:
+        y = y[:, None]
+    if y.ndim == 2 and y.shape[0] == 2 and y.shape[1] != 2:
+        y = y.T
+    if y.shape[1] == 1:
+        y = np.repeat(y, 2, axis=1)
+    if y.shape[1] != 2:
+        raise ValueError("as_stereo: expected 1 or 2 channels, got shape %s" % (y.shape,))
+    if n is not None and len(y) != n:
+        raise ValueError("as_stereo: expected %d samples, got %d" % (n, len(y)))
+    return y
+
+
 def ambience(kind, dur, seed=9):
     """Location bed (stereo, RMS 1/4): night city, daytime street, apartment room, interrogation/cell/office, or stage."""
     n = int(dur * SR) + 1
@@ -500,8 +517,9 @@ def ambience(kind, dur, seed=9):
         y += np.sin(2 * np.pi * 50 * t)[:, None] * 0.04                               # fridge / mains hum
         y += AU.lowpass(rng.normal(0, 1, (2, n)), 3000).T * 0.03
     elif kind == "interrogation":
-        y = (np.sin(2 * np.pi * 50 * t) + 0.35 * np.sin(2 * np.pi * 100 * t))[:, None] * 0.18   # fluorescent hum
-        y += AU.lowpass(rng.normal(0, 1, (2, n)), 120).T[:, :y.shape[1]] * 0.45
+        hum = (np.sin(2 * np.pi * 50 * t) + 0.35 * np.sin(2 * np.pi * 100 * t)) * 0.18           # fluorescent hum
+        y = np.repeat(hum[:, None], 2, axis=1)                    # stereo from the start: (n, 2), never (n, 1)
+        y += AU.lowpass(rng.normal(0, 1, (2, n)), 120).T * 0.45
         y += AU.bandpass(rng.normal(0, 1, (2, n)), 800, 2600).T * 0.025
     elif kind == "callcenter":
         y = (np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 120 * t) + 0.25 * np.sin(2 * np.pi * 180 * t))[:, None] * 0.5
@@ -509,7 +527,7 @@ def ambience(kind, dur, seed=9):
         y += AU.lowpass(rng.normal(0, 1, (2, n)), 200).T * 0.4
     else:
         y = AU.lowpass(rng.normal(0, 1, (2, n)), 90).T * 0.3
-    return _rmsnorm(np.asarray(y, np.float64))
+    return _rmsnorm(as_stereo(y, n))
 
 
 def pulse_bed(dur, t0=6.0, t1=26.0, t_end=None, seed=5):
