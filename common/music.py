@@ -501,7 +501,7 @@ def ambience(kind, dur, seed=9):
         y += AU.lowpass(rng.normal(0, 1, (2, n)), 3000).T * 0.03
     elif kind == "interrogation":
         y = (np.sin(2 * np.pi * 50 * t) + 0.35 * np.sin(2 * np.pi * 100 * t))[:, None] * 0.18   # fluorescent hum
-        y += AU.lowpass(rng.normal(0, 1, (2, n)), 120).T * 0.45
+        y += AU.lowpass(rng.normal(0, 1, (2, n)), 120).T[:, :y.shape[1]] * 0.45
         y += AU.bandpass(rng.normal(0, 1, (2, n)), 800, 2600).T * 0.025
     elif kind == "callcenter":
         y = (np.sin(2 * np.pi * 60 * t) + 0.5 * np.sin(2 * np.pi * 120 * t) + 0.25 * np.sin(2 * np.pi * 180 * t))[:, None] * 0.5
