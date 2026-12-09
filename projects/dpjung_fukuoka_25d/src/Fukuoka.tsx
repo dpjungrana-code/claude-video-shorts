@@ -1,19 +1,20 @@
 // The @Dp Jung Fukuoka 2.5D short as a Remotion composition. Input props = the timeline pipeline.py writes from the
-// Whisper-aligned custom voiceover (timeline.json); calculateMetadata sizes the video to the voice and lists one QA
-// frame per shot. The film shell (post chain, crossfade layers, subtitles, watermark, CTA) is the engine's Short.
+// Whisper-aligned custom voiceover (timeline.json); calculateMetadata sizes the video to the voice and lists the QA
+// frames (continuous scenes are long: one still every ~3.2 s of each, at least two per scene). The film shell (post chain, crossfade layers, subtitles, watermark, CTA) is the engine's Short.
 import React, { useMemo } from "react";
 import { CalculateMetadataFunction } from "remotion";
 import { Short, Film } from "../../../engines/cartoon_3d_short/src/engine/Short";
 import { Timeline } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import { useFonts } from "../../../engines/cartoon_3d_short/src/engine/fonts";
-import { SHOTS } from "./shots";
+import { useSheets } from "../../../engines/cartoon_3d_short/src/engine/sprites";
+import { shotDef } from "./jsonscene";
 import { FukuokaWorld } from "./world";
 
 const FLASH = [1, 0.7, 0.4, 0.15];
 
 /** every shot key in the timeline must exist here; shots must tile [0, frames) */
 export const validate = (tl: Timeline) => {
-  const bad = tl.shots.filter((s) => !SHOTS[s.key]).map((s) => s.key);
+  const bad = tl.shots.filter((s) => !shotDef(tl, s.key)).map((s) => s.key);
   if (bad.length) throw new Error(`timeline uses unknown shot keys: ${bad.join(", ")}`);
   tl.shots.forEach((s, i) => {
     if (s.id !== i) throw new Error(`shot ${i} has id ${s.id}`);
@@ -48,17 +49,25 @@ export const makeFilm = (tl: Timeline): Film => ({
 
 export const Fukuoka: React.FC<Timeline> = (tl) => {
   const ready = useFonts(); // signs and subtitles are painted with the bundled Noto fonts: wait for them
+  const sheets = useSheets(); // optional AI emotion sheets (public/cast/*.png|jpg|jpeg|webp), keyed once per tab
   // the props object is new on every render: key the film (and so the world, built once per tab) on the timeline's
   // stable contents, never on the props object, or every frame would rebuild all six sets
-  const film = useMemo(() => makeFilm(tl), [tl.shots, tl.words, tl.lines, tl.flash, tl.xfade, tl.qaFrames, tl.qaSequence, tl.renderFps, tl.post]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!ready) return null;
+  const film = useMemo(() => makeFilm(tl), [tl.shots, tl.words, tl.lines, tl.flash, tl.xfade, tl.qaFrames, tl.qaSequence, tl.renderFps, tl.post, tl.scenes, tl.gfx]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ready || !sheets) return null;
   return <Short film={film} />;
 };
 
 export const calculateMetadata: CalculateMetadataFunction<Timeline> = ({ props }) => {
   validate(props);
-  const qaFrames = props.shots.map((s) => ({ id: s.id, key: s.key, label: s.label, frame: Math.min(s.b - 1, s.a + Math.round(0.6 * (s.b - s.a))) }));
-  // QA sequence: one output frame per shot (see Timeline.qaSequence)
+  const every = (props.qaEvery ?? 3.2) * props.fps;
+  const qaFrames = props.shots.flatMap((s) => {
+    const len = s.b - s.a, n = Math.max(len > 2.4 * props.fps ? 2 : 1, Math.round(len / every));
+    return Array.from({ length: n }, (_, k) => {
+      const frame = Math.min(s.b - 1, s.a + Math.round(((k + (n === 1 ? 0.6 : 0.5)) / n) * len));
+      return { id: s.id, key: s.key, label: `${s.label} @${(frame / props.fps).toFixed(1)}s`, frame };
+    });
+  });
+  // QA sequence: one output frame per QA still (see Timeline.qaSequence)
   if (props.qaSequence) return { durationInFrames: qaFrames.length, fps: props.fps, width: props.width, height: props.height, props: { ...props, qaFrames } };
   // FAST_MODE: render at renderFps (24) over the same duration; story frames are mapped in useStoryFrame
   const fps = props.renderFps && props.renderFps !== props.fps ? props.renderFps : props.fps;

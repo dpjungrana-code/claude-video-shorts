@@ -34,6 +34,35 @@ const panel = (key: string, main: string, small: string, bg: string, fg: string,
     if (small) text(g, small, 384, 205, 44, 640, fg, LATIN_STACK, 700);
   });
 
+/** a November wall calendar with the given days circled in red (and earlier circled days crossed out) */
+const calendar = (key: string, circled: number[]) => spec(key, 512, 640, `11月 calendar (${circled.join(", ")})`, (g) => {
+  g.fillStyle = "#fdfaf2"; g.fillRect(0, 0, 512, 640);
+  g.fillStyle = "#3a6fb0"; g.fillRect(0, 0, 512, 150);
+  text(g, "11月", 256, 80, 110, 420, "#ffffff");
+  g.font = `700 30px ${LATIN_STACK}`; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let d = 1; d <= 30; d++) {
+    const c = (d + 5) % 7, row = Math.floor((d + 5) / 7), x = 44 + c * 70, y = 196 + row * 82;
+    g.fillStyle = c === 0 ? "#d4373b" : "#1d1d28"; g.fillText(String(d), x, y);
+    if (circled.includes(d)) { g.lineWidth = 6; g.strokeStyle = "#d4373b"; g.beginPath(); g.arc(x, y, 30, 0, Math.PI * 2); g.stroke(); }
+  }
+});
+/** a hanging calligraphy scroll: the characters stacked top to bottom, each one upright (never mirrored or rotated) */
+const scroll = (key: string, chars: string, label: string) => spec(key, 256, 768, label, (g, r) => {
+  g.fillStyle = "#6b4a2e"; g.fillRect(0, 0, 256, 768);
+  g.fillStyle = "#f3ead6"; g.fillRect(22, 40, 212, 688);
+  for (let i = 0; i < 300; i++) { g.fillStyle = `rgba(150,120,80,${0.05 * r()})`; g.fillRect(22 + r() * 212, 40 + r() * 688, 3, 3); }
+  g.fillStyle = "#3a2a1a"; g.fillRect(0, 0, 256, 26); g.fillRect(0, 742, 256, 26);
+  const n = chars.length, step = 560 / n;
+  [...chars].forEach((ch, i) => text(g, ch, 128, 120 + step * (i + 0.5), Math.min(190, step * 0.95), 200, "#16110c"));
+  g.fillStyle = "#c62f2f"; g.fillRect(160, 660, 36, 36);
+});
+/** a door plaque: one big line + an optional small English line */
+const plaque = (key: string, main: string, small: string, bg = "#f2f2ee", fg = "#16191f") => spec(key, 640, 220, main, (g) => {
+  rr(g, 4, 4, 632, 212, 12); g.fillStyle = bg; g.fill(); g.lineWidth = 8; g.strokeStyle = "#2a2f3a"; g.stroke();
+  text(g, main, 320, small ? 100 : 112, 120, 580, fg);
+  if (small) text(g, small, 320, 184, 34, 460, "#2a2f3a", LATIN_STACK, 800);
+});
+
 export const SIGNS = {
   // ---- night street (Fukuoka, Nakasu-style): neon panels on projecting boards
   ramen: panel("s_ramen", "ラーメン", "RAMEN", "#c8282e", "#fff6e0"),
@@ -156,6 +185,47 @@ export const SIGNS = {
       text(g, `${100 + 10 * Math.floor(r() * 8)}`, x + 34, y + 114, 16, 50, "#7cf27c", LATIN_STACK, 700);
     }
     g.fillStyle = "#1d1d28"; g.fillRect(60, 760, 392, 180);
+  }),
+  // ---- continuous-camera upgrade: clocks, calendars, scrolls, plaques, certificate, convenience store, poster
+  clock: spec("s_clock", 512, 512, "wall clock face", (g) => {
+    g.clearRect(0, 0, 512, 512);
+    g.beginPath(); g.arc(256, 256, 250, 0, Math.PI * 2); g.fillStyle = "#2a2f3a"; g.fill();
+    g.beginPath(); g.arc(256, 256, 226, 0, Math.PI * 2); g.fillStyle = "#fbf8f0"; g.fill();
+    for (let i = 0; i < 60; i++) {
+      const a = (i / 60) * Math.PI * 2, r0 = i % 5 ? 206 : 190;
+      g.strokeStyle = "#1d1d28"; g.lineWidth = i % 5 ? 4 : 10;
+      g.beginPath(); g.moveTo(256 + Math.sin(a) * r0, 256 - Math.cos(a) * r0); g.lineTo(256 + Math.sin(a) * 218, 256 - Math.cos(a) * 218); g.stroke();
+    }
+    for (const [n, a] of [["12", 0], ["3", 90], ["6", 180], ["9", 270]] as const) {
+      const rad = (a * Math.PI) / 180;
+      text(g, n, 256 + Math.sin(rad) * 150, 256 - Math.cos(rad) * 150, 64, 120, "#1d1d28", LATIN_STACK, 900);
+    }
+  }),
+  cal1: calendar("s_cal1", [1]),
+  cal16: calendar("s_cal16", [1, 16]),
+  seijitsu: scroll("s_seijitsu", "誠実", "誠実 scroll"),
+  seigi: scroll("s_seigi", "正義", "正義 scroll"),
+  shodo: scroll("s_shodo", "書道", "書道 scroll"),
+  room305: plaque("s_room305", "305号室", "", "#e9e4d8"),
+  kenjishitsu: plaque("s_kenjishitsu", "検事室", "PROSECUTOR"),
+  career: plaque("s_career", "キャリア開発室", "CAREER DEVELOPMENT"),
+  kensatsuPlate: plaque("s_kensatsu_plate", "福岡地方検察庁", "FUKUOKA DISTRICT PROSECUTORS", "#e9e4d8"),
+  certificate: spec("s_certificate", 512, 384, "表彰状 certificate", (g) => {
+    g.fillStyle = "#6e4a30"; g.fillRect(0, 0, 512, 384);
+    g.fillStyle = "#fbf6e8"; g.fillRect(24, 24, 464, 336);
+    g.strokeStyle = "#c9a54a"; g.lineWidth = 6; g.strokeRect(40, 40, 432, 304);
+    text(g, "表彰状", 256, 120, 84, 360, "#1d1b17");
+    g.fillStyle = "rgba(29,27,23,0.25)"; for (let i = 0; i < 4; i++) g.fillRect(90, 190 + i * 30, 332 - (i % 2) * 60, 10);
+    g.fillStyle = "#c62f2f"; g.beginPath(); g.arc(400, 310, 22, 0, Math.PI * 2); g.fill();
+  }),
+  conbini: panel("s_conbini", "コンビニ", "24H OPEN", "#1f8a4c", "#ffffff", "#d7f5e2"),
+  bouhan: spec("s_bouhan", 384, 512, "防犯 poster", (g) => {
+    g.fillStyle = "#f6f1e2"; g.fillRect(0, 0, 384, 512);
+    g.fillStyle = "#1c2a4a"; g.fillRect(0, 0, 384, 150);
+    text(g, "防犯", 192, 80, 110, 320, "#ffffff");
+    g.fillStyle = "#e8c45a"; g.beginPath(); g.arc(192, 300, 90, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#1c2a4a"; g.beginPath(); g.arc(192, 300, 60, 0, Math.PI * 2); g.fill();
+    text(g, "STOP CRIME", 192, 450, 46, 330, "#1c2a4a", LATIN_STACK, 900);
   }),
   // ---- effect cards (screen-facing): question mark, "x10", comment bubble
   question: spec("fx_question", 256, 384, "?", (g) => {

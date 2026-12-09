@@ -25,20 +25,57 @@ The full skill is installed for Claude Code at `~/.claude/skills/cartoon-3d-shor
   ducked thriller BGM + pulse, location ambience, SFX, 0.35 s dead silence + sub-bass boom on the twist
 * Noto Sans Devanagari Bold outlined subtitles, subtle **@Dp Jung** watermark bottom-right, **@Dp Jung** closing CTA
 
+## Continuous-Camera Japan Storyteller (v2)
+A short is **5–7 continuous scenes**, not 30 cuts: inside a scene the camera never stops and the characters act per
+beat. Everything is still a pure function of the frame (renders in any order, in parallel tabs).
+* **camera rig** (`camera.ts`): keys through a centripetal Catmull-Rom spline, time mapped by a monotone cubic (C1,
+  no holds), plus deterministic handheld / drone micro-drift. Reusable moves: `windowDronePullout`,
+  `doorwayFlythrough`, `smoothOrbit`, `topDownCrane`, `ecuSwoop`, `glideHold`; `chain()` joins them into one path.
+  Keys are anchored on spoken words, so a scene fits any voice timing.
+* **acting** (`emote.ts` + `perform.ts`): a beat list per character switches emotion (`neutral talk laugh cry angry
+  shocked thinking pleading smug`), pose and hand-held prop (`knife phone notebook handcuffs card stamp box hammer`)
+  every ~1.5–3 s; blink on each switch, squash-and-stretch beat pop, breathing, mouths flap on spoken words. Drawn
+  faces gained brows, tears, sweat drops, the anger vein, wailing / pleading mouths (`toon.ts`).
+* **AI emotion sheets** (`sprites.ts`): `public/cast/<name>.(png|jpg|jpeg|webp)`, a 3×2 grid (top *laugh cry
+  angry*, bottom *shocked thinking talk*), background removed by an **outer-border flood fill** (white with JPEG
+  tolerance min(RGB) > 235, 1 px feathered rim) so white eyes / shirts / gloves stay opaque; sliced, trimmed, and
+  given the beat's hand-held prop and a seated crop. A character without a sheet is the drawn bean-head.
+  `pipeline.py cast` does the same keying ahead of time (Colab Setup runs it on `<MEDIA_DIR>/cast/`).
+* **world kit**: `windows.ts` (instanced lit / unlit window grids with HDR glow, an instanced skyline `City` with roof
+  beacons), `crowd.ts` (instanced, billboarded commuters in suits looping on sidewalks), `patrolcar.ts` (Crown-style
+  パトカー from bevelled extruded profiles, white over black, V-shaped 赤色灯 with alternating red / blue glow).
+* **motion graphics** (`Motion.tsx`, `timeline.gfx`): NOV 1 / NOV 16 date slams, the red 不起訴 stamp slam with a
+  screen micro-shake, speed lines, sticker pops — synced to words by `pipeline.py`.
+* **captions** (`Overlay.tsx`): 1–3 words in the centre third (~62 % height), Noto Sans Devanagari Black (900) with a
+  thick outline + drop shadow, spring pop per chunk and per active word, key words yellow `#FFD60A` / crimson
+  `#FF3B30` (`hl` in project.json). The CTA springs in on the last line and finishes centred in the 2 s tail.
+* **timing**: `prepare` repairs Whisper end drift (lines re-spread over their voiced frames when the aligned words are
+  implausible, everything clamped to the last voiced frame) and ends the video `tail` s after the last voiced frame
+  (a voice file's trailing silence no longer drags the last shot).
+* **checks**: `npm run check:signs` poses every scene every 10 frames: no mirrored / tilted text, lens never below a
+  floor or inside a prop / the car, the car clear of trees and poles, the camera never frozen.
+
 ## Layout
 ```
 src/index.ts, src/Root.tsx   Remotion entry + compositions (default props = projects/*/timeline.default.json)
 src/engine/                  the reusable engine (upstream files + the changes above)
-  Short.tsx                  film shell: post chain, crossfade layers, flash, overlays
-  Overlay.tsx fonts.ts       subtitles / watermark / CTA, bundled Noto fonts
+  Short.tsx                  film shell: post chain, crossfade layers, flash, screen shake, overlays
+  Overlay.tsx fonts.ts       captions / watermark / CTA, bundled Noto fonts (Bold + Black)
+  Motion.tsx                 date badges, 不起訴 stamp slam, speed lines, pops
+  camera.ts                  continuous camera rig + the named moves
+  emote.ts perform.ts        per-beat acting -> a card (sheet or drawn bean-head)
+  sprites.ts                 optional AI emotion sheets (flood-fill keying, slicing)
+  crowd.ts windows.ts        instanced commuters, lit window grids, skyline
+  patrolcar.ts               the curved パトカー
   timeline.ts                the timeline contract written by pipeline.py
-scripts/render.mjs           bundle + QA stills (one per shot) / full muted render / GPU check
-scripts/check-shots.ts       shot keys + sign orientation check (no browser)
-pipeline.py                  prepare (voice, Whisper alignment, shots) · fonts · mix · qa · finish · selftest
+scripts/render.mjs           bundle + QA stills (every ~3 s of each scene) / full muted render / GPU check
+scripts/check-shots.ts       scene keys, sign orientation, lens / car clearance, camera-never-stops (no browser)
+pipeline.py                  prepare (voice, Whisper alignment + drift repair, scenes, gfx) · cast · fonts · mix · qa · finish · selftest
 upstream/                    the MIT skill's docs and templates (reference only, not compiled)
 ```
-A project (e.g. `projects/dpjung_fukuoka_25d/`) supplies `project.json` (lines, per-line shot keys + the word each
-cuts on, SFX) and `src/` (signs, painted textures, sets, shots, world, composition).
+A project (e.g. `projects/dpjung_fukuoka_25d/`) supplies `project.json` (lines; a scene key on the first line of each
+scene, optionally starting on a word with `at`; caption highlights `hl`; motion graphics `gfx`; SFX) and `src/`
+(signs, painted textures, sets, scene shots, world, composition). New story: `NEW_STORY_WORKFLOW.md` (repo root).
 
 ## Run
 Colab (L4 / T4): `colab/render_cartoon_3d.ipynb` (`MODE = "QA"` → `qa_all_shots.png`, `MODE = "FULL"` → final MP4).
@@ -48,8 +85,9 @@ benchmark; it stops rather than fall back to SwiftShader unless `ALLOW_CPU_FALLB
 720×1280 (`--fps 24 --scale 2/3`) and `pipeline.py finish --upscale 1080x1920` upscales with lanczos.
 
 Speed notes: the project is bundled once (`render.mjs bundle`) and every step reuses it; one browser per run;
-QA stills are one "QA sequence" (output frame i = shot i) rendered by `renderFrames`, so each tab builds the world
-once instead of once per still; out-of-memory crashes retry with fewer tabs.
+QA stills are one "QA sequence" (output frame i = QA still i) rendered by `renderFrames`, so each tab builds the world
+once instead of once per still; out-of-memory crashes retry with fewer tabs. The crowd, window grids, skyline and
+car are instanced (a few draw calls for hundreds of people / thousands of windows).
 
 Local:
 ```
@@ -59,6 +97,7 @@ python3 engines/cartoon_3d_short/pipeline.py selftest
 python3 engines/cartoon_3d_short/pipeline.py prepare --project projects/dpjung_fukuoka_25d/project.json \
         --work <drive>/claude_video_shorts_media/dpjung_fukuoka_case --build build/fk25d
 python3 engines/cartoon_3d_short/pipeline.py fonts --public build/public
+python3 engines/cartoon_3d_short/pipeline.py cast --src <drive>/claude_video_shorts_media/dpjung_fukuoka_case/cast --dst build/public/cast   # optional
 node engines/cartoon_3d_short/scripts/render.mjs bundle --out build/bundle --public build/public
 node engines/cartoon_3d_short/scripts/render.mjs gpu    --bundle build/bundle
 node engines/cartoon_3d_short/scripts/render.mjs stills --bundle build/bundle --timeline build/fk25d/timeline.json --out build/fk25d/stills
@@ -67,4 +106,5 @@ python3 engines/cartoon_3d_short/pipeline.py mix --project projects/dpjung_fukuo
 node engines/cartoon_3d_short/scripts/render.mjs full --bundle build/bundle --timeline build/fk25d/timeline.json --out build/fk25d/video.mp4 --fps 24 --scale 2/3
 python3 engines/cartoon_3d_short/pipeline.py finish --build build/fk25d --video build/fk25d/video.mp4 --out build/fk25d/final.mp4 --upscale 1080x1920
 ```
-`npm run studio` opens Remotion Studio on the estimated default timeline.
+`npm run studio` opens Remotion Studio on the estimated default timeline (`prepare --estimate --estimate-total 109.9
+--default-out projects/dpjung_fukuoka_25d/timeline.default.json` regenerates it).

@@ -232,9 +232,10 @@ const DEF_LIGHT = rad(-120);
 // ---------------- faces ----------------
 export type Expr = "neutral" | "stern" | "grin" | "laugh" | "whistle" | "nervous" | "shock" | "relief" | "relief_open" | "dazed"
   | "pained" | "smile" | "smile_closed" | "lick"
-  | "angry" | "yell" | "scared" | "sad" | "thinking" | "worried" | "determined" | "talk";
-type EyeK = "dot" | "small" | "lid" | "slit" | "happy" | "dash" | "squeeze" | "shock" | "shockHalf" | "spiral";
-type MouthK = "dash" | "frown" | "smirk" | "smile" | "smileWide" | "grin" | "laugh" | "o" | "O" | "wave" | "teeth" | "lick";
+  | "angry" | "yell" | "scared" | "sad" | "thinking" | "worried" | "determined" | "talk"
+  | "cry" | "pleading" | "smug";
+type EyeK = "dot" | "small" | "lid" | "slit" | "happy" | "dash" | "squeeze" | "shock" | "shockHalf" | "spiral" | "plead";
+type MouthK = "dash" | "frown" | "smirk" | "smile" | "smileWide" | "grin" | "laugh" | "o" | "O" | "wave" | "teeth" | "lick" | "wail";
 /** eyes [back, front], brows [inner, outer] offsets in u (+ = down), mouth kind */
 const FACE: Record<Expr, { eye: [EyeK, EyeK]; brow: [number, number]; mouth: MouthK }> = {
   neutral: { eye: ["lid", "lid"], brow: [0, -1], mouth: "dash" },
@@ -259,8 +260,15 @@ const FACE: Record<Expr, { eye: [EyeK, EyeK]; brow: [number, number]; mouth: Mou
   worried: { eye: ["small", "small"], brow: [-4, 3], mouth: "wave" },
   determined: { eye: ["lid", "lid"], brow: [3, -1], mouth: "dash" },
   talk: { eye: ["dot", "dot"], brow: [-1, -2], mouth: "grin" },
+  cry: { eye: ["squeeze", "squeeze"], brow: [-7, 5], mouth: "wail" },
+  pleading: { eye: ["plead", "plead"], brow: [-8, 4], mouth: "wave" },
+  smug: { eye: ["slit", "lid"], brow: [2, -5], mouth: "smirk" },
 };
-const halfLid = (k: EyeK): EyeK => (k === "dot" || k === "small" ? "lid" : k === "lid" ? "slit" : k === "shock" ? "shockHalf" : k);
+/** animated face effects per expression: tears (crying), sweat drops (shock / fear), an anger vein (anger) */
+const TEARS = new Set<Expr>(["cry"]);
+const SWEAT = new Set<Expr>(["shock", "scared", "nervous", "worried", "pleading"]);
+const VEIN = new Set<Expr>(["angry", "yell"]);
+const halfLid = (k: EyeK): EyeK => (k === "dot" || k === "small" ? "lid" : k === "lid" ? "slit" : k === "shock" || k === "plead" ? "shockHalf" : k);
 const eyeKind = (k: EyeK, lid: number): EyeK =>
   lid >= 1 && k !== "happy" && k !== "squeeze" && k !== "spiral" ? "dash" : lid > 0 ? halfLid(k) : k;
 const lidOf = (b: boolean | number | undefined) => (b === true ? 1 : Number(b) || 0);
@@ -275,6 +283,10 @@ const eye = (p: Pen, kind: EyeK, x: number, ey: number, u: number, side: number,
     case "happy": p.arc(x, ey + 3 * u, 8 * u, 6 * u, 200, 340, lw); break;
     case "dash": p.stroke([[x - 8.5 * u, ey], [x + 8.5 * u, ey]], lw); break;
     case "squeeze": p.stroke([[x + 6 * u * side, ey - 5 * u], [x - 6 * u * side, ey], [x + 6 * u * side, ey + 5 * u]], lw); break;
+    case "plead": // big glossy puppy eyes: white, a large pupil and two catchlights
+      p.ell(x, ey, 12 * u, 13 * u, WHITE, 2.6 * u); p.ell(lx, ey + 2 * u, 8 * u, 9 * u, INK, 0);
+      p.dot(lx - 3 * u, ey - 2 * u, 3 * u, WHITE); p.dot(lx + 3 * u, ey + 5 * u, 1.6 * u, WHITE);
+      break;
     case "shock": case "shockHalf":
       p.ell(x, ey, 11 * u, 11 * u, WHITE, 2.6 * u); p.dot(lx - side * 1.5 * u, ey + 1.5 * u, 3 * u);
       if (kind === "shockHalf") { p.ell(x, ey, 11 * u, 11 * u, skin, 0, 180, 360); p.stroke([[x - 11 * u, ey], [x + 11 * u, ey]], 2.6 * u); }
@@ -313,13 +325,52 @@ const mouth = (p: Pen, kind: MouthK, mx: number, my: number, u: number, k = 1) =
       for (const j of [-1, 0, 1]) p.stroke([[mx + j * 6 * u * k, my - 4 * u], [mx + j * 6 * u * k, my + 4 * u]], 1.5 * u);
       break;
     case "lick": p.arc(mx, my - 3 * u, 8 * u * k, 4.5 * u, 20, 160, mw); p.ell(mx + 6 * u * k, my + 3 * u, 3.6 * u, 4.6 * u, TONGUE, 2.4 * u); break;
+    case "wail": // open, down-turned crying mouth
+      p.ell(mx, my + 6 * u, 13 * u * k, 10 * u, MOUTH, 3.2 * u, 180, 360);
+      p.ell(mx, my + 3 * u, 6 * u * k, 3 * u, TONGUE, 0, 180, 360);
+      break;
+  }
+};
+
+const TEAR = "#8fd3ff";
+/** a water drop pointing up (tear / sweat), tip at (x, y - 2.2 r) */
+const drop = (p: Pen, x: number, y: number, r: number, col = TEAR, ol = 2) => {
+  const pts: P2[] = [[x, y - 2.2 * r]];
+  for (let i = 0; i <= 16; i++) { const a = rad(-30 + (240 * i) / 16); pts.push([x + r * Math.cos(a), y + r * Math.sin(a)]); }
+  p.poly(pts, col, ol);
+  p.dot(x - 0.35 * r, y - 0.1 * r, 0.28 * r, "#ffffff");
+};
+/** tears / sweat / anger vein, animated by t (seconds, quantised by the caller so canvases are reused) */
+const faceFx = (p: Pen, expr: Expr, fx: number, ey: number, ex: number, cx: number, cy: number, u: number, facing: number, t: number) => {
+  if (TEARS.has(expr)) for (const side of [-1, 1]) {
+    const x = fx + side * ex, y0 = ey + 7 * u;
+    // a stream down the cheek (wobbling width) + a drop falling off the jaw, looping every 0.75 s
+    const wob = 1 + 0.25 * Math.sin(t * 9 + side);
+    p.band([[x + side * 2 * u, y0], [x + side * 5 * u, y0 + 16 * u], [x + side * 7 * u, y0 + 34 * u]], TEAR, 5.5 * u * wob, 1.4 * u, "round");
+    const ph = ((t / 0.75 + (side > 0 ? 0.5 : 0)) % 1 + 1) % 1;
+    drop(p, x + side * 8 * u, y0 + 42 * u + ph * 46 * u, 4.2 * u, TEAR, 1.6 * u);
+    p.ell(x, ey + 5 * u, 10 * u, 3.2 * u, TEAR, 1.4 * u, 0, 180);
+  }
+  if (SWEAT.has(expr)) {
+    const s = facing || 1;
+    for (let k = 0; k < 2; k++) {
+      const ph = ((t / 1.1 + k * 0.45) % 1 + 1) % 1;
+      drop(p, cx + s * (36 + 9 * k) * u, cy - (30 - 12 * k) * u + ph * 22 * u, (4.6 - k) * u, "#bfe6ff", 1.8 * u);
+    }
+  }
+  if (VEIN.has(expr)) { // the anime "cross-popping" vein, pulsing
+    const k = 1 + 0.18 * Math.sin(t * 12), vx = cx - (facing || 1) * 28 * u, vy = cy - 40 * u, r = 7 * u * k;
+    for (const a of [45, 135, 225, 315]) {
+      const c0 = rad(a), dx = Math.cos(c0), dy = Math.sin(c0);
+      p.arc(vx + dx * r * 1.15, vy + dy * r * 1.15, r * 0.8, r * 0.8, a + 135, a + 225, 3.2 * u, "#e0283a");
+    }
   }
 };
 
 /** face v2 (front / 3-4). u = 1 % of the head path width W. Eyes 26u apart on the centre line, brows 20u up, mouth 20u
  *  down, everything slid toward the facing side. No blush, no catchlights. */
 const faceFront = (p: Pen, cx: number, cy: number, W: number, expr: Expr, facing: number, look: number, lid: number, brim: boolean,
-  skin: string, moustache?: string, stout = false, extra: { glasses?: boolean; bindi?: boolean } = {}) => {
+  skin: string, moustache?: string, stout = false, extra: { glasses?: boolean; bindi?: boolean; fxT?: number } = {}) => {
   const u = W / 100, F = FACE[expr], fx = cx + 7 * u * facing;
   const ex = (F.eye[0] === "shock" ? 12 : 13) * u, ey = cy;
   for (const side of [-1, 1]) {
@@ -334,7 +385,7 @@ const faceFront = (p: Pen, cx: number, cy: number, W: number, expr: Expr, facing
   mouth(p, F.mouth, mx, my, u);
   if (moustache) for (const s of [-1, 1])
     taper(p, [mx + s * 1.5 * u, cy + 12.5 * u], [mx + s * (stout ? 19 : 15) * u, cy + (stout ? 10.5 : 15) * u], stout ? 5.5 * u : 4.5 * u, 1.6 * u, moustache);
-  if (expr === "nervous" || expr === "worried" || expr === "scared") p.ell(cx + 40 * u * (facing || 1), cy - 22 * u, 3 * u, 5 * u, "#9fd4ff", 2 * u);
+  faceFx(p, expr, fx, ey, ex, cx, cy, u, facing, extra.fxT ?? 0);
   if (extra.bindi) p.ell(fx, ey - 25 * u, 2.6 * u, 3.2 * u, "#d42f3a", 0);
   if (extra.glasses) {
     for (const side of [-1, 1]) p.ell(fx + side * ex, ey + u, 10.5 * u, 8.5 * u, null, 2.4 * u);
@@ -455,7 +506,9 @@ const hatOn = (p: Pen, o: Outfit, hp: P2[], H: Blob, cx: number, hc: number, lig
 export type Arms = [P2[], P2[]];
 /** held prop; for the hammer the number is the strike 0 (raised) .. 1 (struck) */
 export type Prop = null | "icecream" | "shako" | "cuffs" | "bag" | "notebook" | "file" | "shrug" | "chest"
-  | ["hammer" | "knife" | "reach" | "stamp" | "point", number];
+  | ["hammer" | "knife" | "reach" | "stamp" | "point" | "phone" | "card" | "handcuffs" | "box" | "notebook", number];
+/** the hand-held props a scene can give a character (k = gesture amount 0..1, animated per beat) */
+export const HELD = ["knife", "phone", "notebook", "handcuffs", "card", "stamp", "box", "hammer"] as const;
 
 const BUILD: Record<Build, { a: number; torso: number; legs: number; tw: number }> = {
   adult: { a: 118, torso: 1.1, legs: 1.4, tw: 0.8 },
@@ -470,6 +523,8 @@ export type FrontOpts = {
   slash?: number;
   /** canvas angle the key light comes FROM (painted crescent + thick outline side) */
   light?: number; facing?: -1 | 0 | 1; seed?: number;
+  /** face-effect clock (s): tears, sweat drops and the anger vein animate on it (quantise it: every value is a canvas) */
+  fxT?: number;
 };
 
 const footStroke = (p: Pen, a: P2, b: P2, w: number, col: string) => {
@@ -477,9 +532,52 @@ const footStroke = (p: Pen, a: P2, b: P2, w: number, col: string) => {
   p.stroke([a, b], w, col);
 };
 
+/** a hand-held prop drawn at the hand point (hx, hy), size unit u (W / 100 of the head): used by bodyFront and, for
+ *  the AI emotion sheets (sprites.ts), by perform.ts at the sheet figure's hand */
+export const drawHeld = (p: Pen, prop: Prop, hx: number, hy: number, u: number) => {
+  if (prop === "icecream") {
+    p.poly([[hx - 8 * u, hy - 12 * u], [hx + 8 * u, hy - 12 * u], [hx, hy + 7 * u]], "#e0a35a", 1.8 * u);
+    p.ell(hx, hy - 19 * u, 11 * u, 10 * u, "#f7c6d9", 2.2 * u);
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "knife") {
+    const ang = rad(18 + 14 * clamp(prop[1], 0, 1)), Rh = (pts: P2[]) => rotPts(pts, ang, hx, hy);
+    p.poly(Rh([[hx - 4.5 * u, hy - 7 * u], [hx + 4.5 * u, hy - 7 * u], [hx + 3.5 * u, hy - 50 * u], [hx - 5.5 * u, hy - 42 * u]]), "#e4ebf2", 2 * u);
+    p.stroke(Rh([[hx - 1.5 * u, hy - 12 * u], [hx - 1.5 * u, hy - 40 * u]]), 1.4 * u, "#ffffff");
+    p.band(Rh([[hx, hy + 13 * u], [hx, hy - 7 * u]]), "#3a2a22", 6 * u, 1.4 * u, "round");
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "phone") {
+    const Rh = (pts: P2[]) => rotPts(pts, rad(-8 + 20 * clamp(prop[1], 0, 1)), hx, hy);
+    p.poly(Rh(rrect(hx - 11 * u, hy - 30 * u, hx + 11 * u, hy + 8 * u, 3 * u)), "#1d2230", 2 * u);
+    p.poly(Rh(rrect(hx - 8 * u, hy - 26 * u, hx + 8 * u, hy + 3 * u, 1.5 * u)), "#8fe3ff", 0);
+    p.stroke(Rh([[hx - 5 * u, hy - 20 * u], [hx + 5 * u, hy - 20 * u]]), 1.4 * u, "#ffffff");
+    p.stroke(Rh([[hx - 5 * u, hy - 14 * u], [hx + 3 * u, hy - 14 * u]]), 1.4 * u, "#ffffff");
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "card") { // residence-card style: pale card, photo box, lines
+    p.poly(rrect(hx - 22 * u, hy - 34 * u, hx + 22 * u, hy - 6 * u, 3 * u), "#dff0fb", 2.2 * u);
+    p.poly(rrect(hx + 6 * u, hy - 30 * u, hx + 18 * u, hy - 12 * u, 1.5 * u), "#9fb2d0", 1.2 * u);
+    for (let i = 0; i < 3; i++) p.stroke([[hx - 18 * u, hy - 28 * u + i * 6 * u], [hx + 2 * u, hy - 28 * u + i * 6 * u]], 1.6 * u, "#3a4a7a");
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "handcuffs") { // two steel rings on a short chain, swinging
+    const sw2 = 4 * u * Math.sin(prop[1] * Math.PI * 4);
+    p.stroke([[hx, hy], [hx + sw2, hy + 12 * u]], 2.2 * u, "#8d949c");
+    for (const [dx, dy] of [[-7, 20], [9, 22]] as const) { p.ell(hx + sw2 + dx * u, hy + dy * u, 8 * u, 7 * u, null, 3.4 * u); p.arc(hx + sw2 + dx * u, hy + dy * u, 8 * u, 7 * u, 0, 360, 2 * u, "#d9dde2"); }
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "stamp") {
+    p.band([[hx, hy - 22 * u], [hx, hy + 6 * u]], "#6a4a32", 6 * u, 1.4 * u, "round");
+    p.poly(rrect(hx - 15 * u, hy + 6 * u, hx + 15 * u, hy + 18 * u, 2 * u), "#c62f2f", 2 * u);
+    p.dot(hx, hy, 5.5 * u);
+  } else if (Array.isArray(prop) && prop[0] === "hammer") {
+    const ang = rad(-70 + 105 * clamp(prop[1], 0, 1));
+    const Rh = (pts: P2[]) => rotPts(pts, ang, hx, hy);
+    p.band(Rh([[hx, hy + 12 * u], [hx, hy - 44 * u]]), "#8a5a34", 5 * u, 1.5 * u, "round");
+    p.poly(Rh([[hx - 12 * u, hy - 58 * u], [hx + 20 * u, hy - 58 * u], [hx + 20 * u, hy - 42 * u], [hx - 12 * u, hy - 42 * u]]), "#7d848c", 2.2 * u);
+    p.dot(hx, hy, 5.5 * u);
+  }
+};
+
 export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   const { phase = 0, expr = "neutral", mode = "march", look = 0, blink = false, lift = 60, prop = null, tilt = 0, headTilt = 0, wave,
-    light = DEF_LIGHT, facing = 0, seed = 1, slash = 0 } = opts;
+    light = DEF_LIGHT, facing = 0, seed = 1, slash = 0, fxT = 0 } = opts;
   const Bd = BUILD[o.build ?? "adult"], skin = o.skin ?? SKIN, two = Math.PI * 2, lid = lidOf(blink);
   const H = headBlob(seed, Bd.a, facing), W = 2 * H.a, HH = 2 * H.b, u = W / 100;
   const tall = (1 + Bd.torso + Bd.legs) * HH, sole = 975;
@@ -551,10 +649,16 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
     for (const side of [-1, 1]) { const S = sh(side); arms.push({ pts: [S, [tcx + side * (1.05 * T.a + 5 * u), S[1] + 0.42 * HH], [tcx + side * 8 * u, hy]], front: true }); }
   } else if (prop === "shrug") {
     for (const side of [-1, 1]) { const S = sh(side); arms.push({ pts: [S, [tcx + side * (1.15 * T.a + 8 * u), S[1] + 0.38 * HH], [tcx + side * (1.3 * T.a + 26 * u), S[1] + 0.04 * HH]], front: false }); }
-  } else if (prop === "notebook") {
+  } else if (Array.isArray(prop) && prop[0] === "box") {
+    // a cardboard box held in both hands, lifted from the belly (k 0) to the chest (k 1)
+    const hy = torsoBot - (0.05 + 0.4 * clamp(prop[1], 0, 1)) * HH;
+    for (const side of [-1, 1]) { const S = sh(side); arms.push({ pts: [S, [tcx + side * (1.1 * T.a + 6 * u), (S[1] + hy) / 2], [tcx + side * (0.62 * T.a), hy]], front: true }); }
+  } else if (prop === "notebook" || (Array.isArray(prop) && prop[0] === "notebook")) {
+    // notebook in the left hand; the right hand writes (k = pen jiggle phase)
+    const jig = Array.isArray(prop) ? Math.sin(prop[1] * Math.PI * 6) * 3 * u : 0;
     const Sl = sh(-1), Sr = sh(1);
     arms.push({ pts: [Sl, [tcx - 1.05 * T.a - 3 * u, Sl[1] + 0.42 * HH], [tcx - 0.22 * T.a, chin + 0.52 * HH]], front: true });
-    arms.push({ pts: [Sr, [tcx + 1.05 * T.a + 3 * u, Sr[1] + 0.44 * HH], [tcx + 0.3 * T.a, chin + 0.46 * HH]], front: true });
+    arms.push({ pts: [Sr, [tcx + 1.05 * T.a + 3 * u, Sr[1] + 0.44 * HH], [tcx + 0.3 * T.a + jig, chin + 0.46 * HH + 0.6 * jig]], front: true });
   } else {
     arms.push({ pts: prop === "shako" || prop === "bag" ? hang(-1, 0) : hang(-1, -sw), front: false });
     if (rifle) {
@@ -574,6 +678,13 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
       if (kind === "hammer" || kind === "stamp") {
         const E = lerp2([tcx + 1.1 * T.a + 10 * u, S[1] - 0.15 * HH], [tcx + 1.2 * T.a + 10 * u, S[1] + 0.3 * HH], k);
         const Hd = lerp2([tcx + 1.15 * T.a + 14 * u, S[1] - 0.55 * HH], [tcx + 1.45 * T.a + 22 * u, S[1] + 0.35 * HH], k);
+        arms.push({ pts: [S, E, Hd], front: true });
+      } else if (kind === "phone" || kind === "card" || kind === "handcuffs") {
+        // phone: chest (reading it, k 0) -> beside the head (on a call, k 1); card: shown forward and up;
+        // handcuffs: dangling by the hip -> raised to show them
+        const top: P2 = kind === "phone" ? [tcx + 0.95 * T.a + 4 * u, hc + 6 * u] : [tcx + 1.2 * T.a + 22 * u, S[1] - 0.35 * HH];
+        const low: P2 = kind === "handcuffs" ? [tcx + 1.18 * T.a + 14 * u, torsoBot - 0.02 * HH] : [tcx + 0.55 * T.a, chin + 0.55 * HH];
+        const Hd = lerp2(low, top, k), E: P2 = [Math.max(Hd[0], tcx + 1.1 * T.a) + 12 * u, (S[1] + Hd[1]) / 2 + 0.22 * HH];
         arms.push({ pts: [S, E, Hd], front: true });
       } else if (kind === "knife") { // 0 = held low by the hip, 1 = raised to the shoulder, blade up
         const E = lerp2([tcx + 1.12 * T.a + 6 * u, S[1] + 0.42 * HH], [tcx + 1.2 * T.a + 14 * u, S[1] + 0.02 * HH], k);
@@ -642,7 +753,13 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   }
   // in front of the body: two-hand props under the hands, then the hands
   if (prop === "file") p.poly(rrect(tcx - 30 * u, chin + 0.62 * HH - 26 * u, tcx + 30 * u, chin + 0.62 * HH + 18 * u, 3 * u), "#e9c46a", 2.2 * u);
-  if (prop === "notebook") {
+  if (Array.isArray(prop) && prop[0] === "box") {
+    const by = arms[0].pts[2][1];
+    p.poly(rrect(tcx - 40 * u, by - 34 * u, tcx + 40 * u, by + 16 * u, 2 * u), "#c99a5e", 2.4 * u);
+    p.stroke([[tcx - 40 * u, by - 20 * u], [tcx + 40 * u, by - 20 * u]], 1.6 * u, "#8a6438");
+    p.poly([[tcx - 10 * u, by - 34 * u], [tcx + 10 * u, by - 34 * u], [tcx + 10 * u, by - 20 * u], [tcx - 10 * u, by - 20 * u]], "#e2c08a", 1.2 * u);
+  }
+  if (prop === "notebook" || (Array.isArray(prop) && prop[0] === "notebook")) {
     const [nx, ny] = arms[0].pts[2];
     p.poly(rrect(nx - 16 * u, ny - 20 * u, nx + 12 * u, ny + 14 * u, 2 * u), "#f4efe2", 2 * u);
     for (let i = 0; i < 4; i++) p.stroke([[nx - 11 * u, ny - 12 * u + i * 7 * u], [nx + 7 * u, ny - 12 * u + i * 7 * u]], 1.2 * u, "#8fa3c8");
@@ -650,31 +767,11 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   for (const a of arms) if (a.front) {
     drawArm(a);
     const [hx, hy] = a.pts[2];
-    if (prop === "icecream") {
-      p.poly([[hx - 8 * u, hy - 12 * u], [hx + 8 * u, hy - 12 * u], [hx, hy + 7 * u]], "#e0a35a", 1.8 * u);
-      p.ell(hx, hy - 19 * u, 11 * u, 10 * u, "#f7c6d9", 2.2 * u);
-      p.dot(hx, hy, 5.5 * u);
-    } else if (Array.isArray(prop) && prop[0] === "knife") {
-      const ang = rad(18 + 14 * clamp(prop[1], 0, 1)), Rh = (pts: P2[]) => rotPts(pts, ang, hx, hy);
-      p.poly(Rh([[hx - 4.5 * u, hy - 7 * u], [hx + 4.5 * u, hy - 7 * u], [hx + 3.5 * u, hy - 50 * u], [hx - 5.5 * u, hy - 42 * u]]), "#e4ebf2", 2 * u);
-      p.stroke(Rh([[hx - 1.5 * u, hy - 12 * u], [hx - 1.5 * u, hy - 40 * u]]), 1.4 * u, "#ffffff");
-      p.band(Rh([[hx, hy + 13 * u], [hx, hy - 7 * u]]), "#3a2a22", 6 * u, 1.4 * u, "round");
-      p.dot(hx, hy, 5.5 * u);
-    } else if (Array.isArray(prop) && prop[0] === "stamp") {
-      p.band([[hx, hy - 22 * u], [hx, hy + 6 * u]], "#6a4a32", 6 * u, 1.4 * u, "round");
-      p.poly(rrect(hx - 15 * u, hy + 6 * u, hx + 15 * u, hy + 18 * u, 2 * u), "#c62f2f", 2 * u);
-      p.dot(hx, hy, 5.5 * u);
-    } else if (prop === "cuffs") {
+    if (prop === "cuffs") {
       p.stroke([[a.pts[2][0] - 3 * u, a.pts[2][1] + 2 * u], [300 + 3 * facing * u, a.pts[2][1] + 4 * u]], 2 * u, "#8d949c");
       p.ell(hx, hy + 2 * u, 8 * u, 6 * u, null, 3.4 * u); p.arc(hx, hy + 2 * u, 8 * u, 6 * u, 0, 360, 2 * u, "#c9ccd2");
       p.dot(hx, hy, 5.5 * u);
-    } else if (Array.isArray(prop) && prop[0] === "hammer") {
-      const ang = rad(-70 + 105 * clamp(prop[1], 0, 1));
-      const Rh = (pts: P2[]) => rotPts(pts, ang, hx, hy);
-      p.band(Rh([[hx, hy + 12 * u], [hx, hy - 44 * u]]), "#8a5a34", 5 * u, 1.5 * u, "round");
-      p.poly(Rh([[hx - 12 * u, hy - 58 * u], [hx + 20 * u, hy - 58 * u], [hx + 20 * u, hy - 42 * u], [hx - 12 * u, hy - 42 * u]]), "#7d848c", 2.2 * u);
-      p.dot(hx, hy, 5.5 * u);
-    }
+    } else drawHeld(p, prop, hx, hy, u);
   }
   if (prop === "bag") { // briefcase in the left hand
     const [hx, hy] = arms[0].pts[2];
@@ -698,7 +795,7 @@ export const bodyFront = (p: Pen, o: Outfit, opts: FrontOpts) => {
   p.inkRing(hp, ow, thick);
   hatOn(p, o, hp, H, 300, hc, light, seed, facing, false);
   const brim = !!o.hat && o.hat !== "hair" && o.hat !== "longhair" && o.hat !== "bonnet" && o.hat !== "cap" && o.hat !== "police";
-  faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", { glasses: o.glasses, bindi: o.bindi });
+  faceFront(p, 300, hc, W, expr, facing, look, lid, brim, skin, o.moustache, o.build === "stout", { glasses: o.glasses, bindi: o.bindi, fxT });
   p.rot = null;
 };
 

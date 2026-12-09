@@ -10,8 +10,10 @@ https://colab.research.google.com/github/dpjungrana-code/claude-video-shorts/blo
 
 **2.5D cartoon engine (new):** 2D illustrated characters in a painted 3D world, Remotion + three.js, built on the MIT
 skill mromidev/claude-animated-shorts — see `engines/cartoon_3d_short/README.md`. First project:
-`projects/dpjung_fukuoka_25d/` (the 20-line Fukuoka 不起訴 case). Colab: `colab/render_cartoon_3d.ipynb` →
+`projects/dpjung_fukuoka_25d/` (the 20-line Fukuoka 不起訴 case, six continuous-camera scenes). Colab:
+`colab/render_cartoon_3d.ipynb` →
 https://colab.research.google.com/github/dpjungrana-code/claude-video-shorts/blob/main/colab/render_cartoon_3d.ipynb
+New story in three steps: `NEW_STORY_WORKFLOW.md`.
 
 ## Layout
 ```
@@ -29,7 +31,8 @@ engines/cartoon_3d_short/   2.5D engine: Remotion + three.js (src/), pipeline.py
 projects/dpjung_fukuoka_25d/ project.json + src/ (signs, textures, sets, shots, world, composition)
 common/                    reusable helpers copied from claude_video (TTS/alignment, SFX, music beds, mastering, fonts)
 colab/render_blender_3d.ipynb   1-click Colab T4 notebook (Blender stickman)
-colab/render_cartoon_3d.ipynb   1-click Colab T4 notebook (2.5D cartoon: QA contact sheet / FULL render)
+colab/render_cartoon_3d.ipynb   1-click Colab L4 / T4 notebook (2.5D cartoon: QA contact sheet / FULL render)
+NEW_STORY_WORKFLOW.md      voiceover (+ optional cast sheets) -> scene timeline -> Colab, for 60 s / 90 s stories
 projects/<name>/project.json    one video = one project.json
 tools/fetch_cc0_glb.py     one-time CC0 furniture/prop cache (Poly Haven -> .glb in Drive)
 tools/blender_probe.py     checks Eevee + Line Art can render on this machine / GPU
@@ -42,6 +45,7 @@ MyDrive/claude_video_shorts_media/
   _shared_assets/blender/    cached Blender 4.2 LTS tarball
   _shared_assets/tts_cache/  edge-tts cache
   <project>/                 optional voiceover.wav|m4a|mp3, optional project.json; outputs land here
+  <project>/cast/            optional 2.5D emotion sheets man|girlfriend|officer|prosecutor .png|jpg|jpeg|webp
 ```
 
 ## Local (Mac) use

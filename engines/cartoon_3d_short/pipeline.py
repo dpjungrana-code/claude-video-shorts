@@ -3,10 +3,16 @@
 custom voiceover on Drive and the Remotion composition.
 
   prepare   custom_voiceover.* -> 48 kHz mono, -14 LUFS (common.voice) -> faster-whisper + Needleman-Wunsch DP word
-            alignment (common.voice / common.align) -> timeline.json: words, lines, shots (cut on spoken words),
-            crossfades, flashes, the 不起訴 drop, the sound events.  --estimate: no voice, a text-length estimate (for
-            the committed default props only; never rendered as a final).
-  fonts     copy Noto Sans Devanagari / CJK / Latin into the Remotion public dir (fonts/*).
+            alignment (common.voice / common.align) + end-drift repair (VAD) -> timeline.json: words (+ caption
+            highlights), lines, scenes / shots (cut on spoken words; a line without `shots` continues the running
+            scene), crossfades, flashes, the 不起訴 drop, motion-graphics cues (gfx), the sound events. The video
+            ends `tail` s after the LAST VOICED FRAME (trailing silence in the file is dropped).
+            --estimate: no voice, a text-length estimate (default props only; --estimate-total scales it).
+  cast      optional AI emotion sheets (3x2: laugh cry angry / shocked thinking talk) from the Drive cast folder:
+            png / jpg / jpeg / webp (any case) -> outer-border flood-fill background removal (JPEG tolerance
+            min(RGB) > 235, 1 px soft feathered edge; white eyes / shirts / gloves inside the outline stay opaque)
+            -> <name>.png in each --dst (project cast/ + Remotion public/cast/). No files: nothing to do.
+  fonts     copy Noto Sans Devanagari (Bold + Black) / CJK / Latin (Bold + Black) into the Remotion public dir.
   mix       VO + ducked thriller BGM/pulse + 5-location ambience + SFX + 0.35 s dead silence + sub-bass boom
             (engines/blender_3d_stickman/audio_sub_composer.mix, common.music: stereo-safe) -> mix.wav at -14 LUFS.
   qa        contact sheet of one still per shot -> qa_all_shots.png; fails (exit 1) on any blank / solid-colour wall.
@@ -21,6 +27,7 @@ import json
 import math
 import os
 import re
+import glob
 import shutil
 import subprocess
 import sys
@@ -76,6 +83,80 @@ def estimate_voice(lines_sp, lead=0.45, gap=0.3, cps=28.0):
     return words, spans
 
 
+def mark_highlights(words, lines):
+    """caption highlight per word from project.json lines[i].hl = {"y": [...], "r": [...]} (word prefixes)"""
+    for i, ln in enumerate(lines):
+        hl = ln.get("hl") or {}
+        for col in ("r", "y"):
+            for sub in hl.get(col, []):
+                for w in words:
+                    if w["s"] == i and "hl" not in w and bare(w["w"]) and bare(w["w"]).startswith(bare(sub)):
+                        w["hl"] = col
+    return words
+
+
+def resolve_gfx(lines, words, spans_l, drop_t):
+    """motion-graphics cues: lines[i].gfx = [{kind, at: word | seconds after the line span start | "@drop", ...}]"""
+    out = []
+    for i, ln in enumerate(lines):
+        for g in ln.get("gfx") or []:
+            at = g.get("at", 0.0)
+            if at == "@drop":
+                t = drop_t
+            elif isinstance(at, str):
+                t = word_t0(words, i, at, g.get("nth", 0))
+            else:
+                t = spans_l[i][0] + float(at)
+            if t is None:
+                print("note: line %d: gfx %s at '%s' not found, skipped" % (i, g.get("kind"), at))
+                continue
+            e = {k: v for k, v in g.items() if k not in ("at", "nth")}
+            e["t"] = round(float(t) + float(g.get("offset", 0.0)), 3)
+            e.pop("offset", None)
+            out.append(e)
+    return sorted(out, key=lambda e: e["t"])
+
+
+def repair_drift(words, spans, m, n_lines):
+    """End drift fix: Whisper often loses the last seconds of a Nepali read (hallucinated / unmatched tail words get
+    spread to the end of its LAST word, often far into trailing silence). Clamp everything to the last voiced 10 ms
+    frame, and re-spread a line's words over its voiced frames (by character length) when the aligned words look
+    implausible (a word > 1.6 s, or a line whose words sit > 0.5 s away from the voiced-frame spread)."""
+    on = np.flatnonzero(m)
+    if not len(on):
+        return words, spans, 0
+    last = (on[-1] + 1) * 0.01
+    spans = [(min(a, last - 0.1), min(b, last)) for a, b in spans]
+    fixed = 0
+    for li in range(n_lines):
+        ws = [w for w in words if w["s"] == li]
+        if not ws:
+            continue
+        a, b = spans[li]
+        b = max(b, a + 0.08)
+        fr = VO._spread([w["w"] for w in ws], a * 100, b * 100, m) * 0.01
+        dev = max(abs(w["t0"] - fr[k]) for k, w in enumerate(ws))
+        long_w = max(w["t1"] - w["t0"] for w in ws)
+        if dev > 0.5 or long_w > 1.6 or ws[-1]["t1"] > last + 0.02:
+            for k, w in enumerate(ws):
+                w["t0"], w["t1"] = round(float(fr[k]), 3), round(float(max(fr[k] + 0.04, fr[k + 1] - 0.02)), 3)
+            fixed += 1
+        for w in ws:
+            w["t0"], w["t1"] = min(w["t0"], last - 0.04), min(w["t1"], last)
+    return words, spans, fixed
+
+
+def scale_estimate(words, spans, total, tail, lead=0.45):
+    """--estimate-total: stretch the text-length estimate so the voice ends `tail` s before `total` (the real
+    voiceover's length), so the committed default props move like the final film"""
+    end = spans[-1][1]
+    k = max(0.2, (total - tail - lead) / max(0.1, end - lead))
+    f = lambda t: round(lead + (t - lead) * k, 3)  # noqa: E731
+    for w in words:
+        w["t0"], w["t1"] = f(w["t0"]), f(w["t1"])
+    return words, [(f(a), f(b)) for a, b in spans]
+
+
 def write_wav(path, x):
     wavfile.write(path, SR, (np.clip(x, -1, 1) * 32767).astype(np.int16))
 
@@ -103,15 +184,27 @@ def prepare(a):
         own_v = v
     elif a.estimate:
         words_sp, spans = estimate_voice([t[0] for t in sp])
+        if a.estimate_total:
+            words_sp, spans = scale_estimate(words_sp, spans, a.estimate_total, float(P.get("tail", 1.5)))
         v = None
-        print("voice: ESTIMATE from text length (default props only)")
+        print("voice: ESTIMATE from text length (default props only%s)"
+              % (", scaled to %.1f s" % a.estimate_total if a.estimate_total else ""))
     else:
         raise SystemExit("VOICE: no custom_voiceover.* in %s -- upload it to the project's Drive folder "
                          "(or use --estimate for the default props)." % a.work)
 
-    vo_end = spans[-1][1]
+    if v is not None:
+        words_sp, spans, nfix = repair_drift(words_sp, spans, VO._voiced(v), len(sp))
+        if nfix:
+            print("voice alignment: %d line(s) re-spread over their voiced frames (end-drift repair)" % nfix)
+        on = np.flatnonzero(VO._voiced(v))
+        last_voiced = (on[-1] + 1) * 0.01 if len(on) else spans[-1][1]
+        if len(v) / SR - last_voiced > 1.0:
+            print("voice: %.1f s of trailing silence after the last word dropped" % (len(v) / SR - last_voiced))
+    vo_end = spans[-1][1] if v is None else max(spans[-1][1], last_voiced)
     tail = float(P.get("tail", 1.5))
-    D = max((len(v) / SR) if v is not None else 0.0, vo_end + tail)
+    # the video ends `tail` s after the voice (the CTA finale), never on the file's trailing silence: no dragging end
+    D = vo_end + tail
     N = int(math.ceil(D * fps - 1e-6))
     D = N / fps
     if v is not None:
@@ -127,6 +220,7 @@ def prepare(a):
         else:
             words += wl
     words = [dict(w=w["w"], t0=round(float(w["t0"]), 3), t1=round(float(w["t1"]), 3), s=int(w["s"])) for w in words]
+    words = mark_highlights(words, lines)
 
     timed = [dict(ln, t0=round(spans[i][0], 3), t1=round(spans[i][1], 3)) for i, ln in enumerate(lines)]
     td = ASC._compute_drop_time(timed, drop, own_audio=own_v, words_disp=words)
@@ -137,9 +231,9 @@ def prepare(a):
     shots, xfade, flash = [], {}, []
     for li, (ln, (sa, sb)) in enumerate(zip(timed, spans_l)):
         fa, fb = (0 if li == 0 else int(round(sa * fps))), (N if li == len(timed) - 1 else int(round(sb * fps)))
-        for k, s in enumerate(ln["shots"]):
+        for k, s in enumerate(ln.get("shots") or []):          # no shots: the running scene continues
             at = s.get("at")
-            if k == 0:
+            if k == 0 and not at:
                 f0 = fa
             elif at == "@drop":
                 if drop_f is None:
@@ -151,10 +245,10 @@ def prepare(a):
                     print("note: line %d: word '%s' not found, shot %s dropped" % (li, at, s["key"]))
                     continue
                 f0 = int(round(t * fps)) - LEAD_F
-            if shots and f0 - shots[-1]["a"] < MIN_SHOT_F and k > 0:
+            if shots and f0 - shots[-1]["a"] < MIN_SHOT_F and (k > 0 or at):
                 print("note: line %d: shot %s at f%d too close to the previous cut, dropped" % (li, s["key"], f0))
                 continue
-            if fb - f0 < MIN_SHOT_F and k > 0:
+            if fb - f0 < MIN_SHOT_F and (k > 0 or at):
                 print("note: line %d: shot %s would be %d f, dropped" % (li, s["key"], fb - f0))
                 continue
             shots.append(dict(key=s["key"], loc=s["loc"], line=li, a=f0, xf=int(s.get("xfade", 0))))
@@ -176,6 +270,8 @@ def prepare(a):
     if drop_f is not None:
         flash.append(drop_f)
 
+    gfx = resolve_gfx(timed, words, spans_l, td)
+
     # ---- sound events (shared rules with the Blender engine: whip on location change, per-line SFX, the drop) ----
     ev_shots = [dict(loc=s["loc"], move="cut", t0=s["a"] / fps, t1=s["b"] / fps) for s in out_shots]
     events = SP.sound_events(timed, ev_shots, D, fps, {}, drop, drop_time=td)
@@ -185,15 +281,17 @@ def prepare(a):
                           f0=(0 if i == 0 else int(round(spans_l[i][0] * fps))),
                           f1=(N if i == len(timed) - 1 else int(round(spans_l[i][1] * fps)))) for i, ln in enumerate(timed)],
               words=words, shots=out_shots, drop_frame=drop_f, drop_time=td, voice_end=round(vo_end, 3),
-              own_voice=bool(own), estimated=bool(a.estimate), flash=flash, xfade=xfade,
+              own_voice=bool(own), estimated=bool(a.estimate), flash=flash, xfade=xfade, gfx=gfx,
+              **({"scenes": P["scenes"]} if P.get("scenes") else {}),
+              qaEvery=float(P.get("qa_every", 3.2)),
               events=[dict(t=round(e["t"], 3), kind=e["kind"], gain=e.get("gain", 0.6)) for e in events])
     path = os.path.join(a.build, "timeline.json")
     json.dump(tl, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     if a.default_out:
         json.dump(tl, open(a.default_out, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
         print("default props ->", a.default_out)
-    print("timeline: %.2f s, %d frames @ %d fps, %d lines, %d shots (mean %.2f s), %d sound events, drop %s"
-          % (D, N, fps, len(lines), len(out_shots), D / max(1, len(out_shots)), len(events),
+    print("timeline: %.2f s, %d frames @ %d fps, %d lines, %d scene shots (mean %.2f s), %d sound events, %d gfx, drop %s"
+          % (D, N, fps, len(lines), len(out_shots), D / max(1, len(out_shots)), len(events), len(gfx),
              ("%.2f s (f%d)" % (td, drop_f)) if td is not None else "-"))
     for s in out_shots:
         print("  f%5d-%5d  %-22s %s" % (s["a"], s["b"], s["key"], s["loc"]))
@@ -204,12 +302,23 @@ def prepare(a):
 def fonts(a):
     out = os.path.join(a.public, "fonts")
     os.makedirs(out, exist_ok=True)
-    picks = {"devanagari-bold.ttf": font_path(), "cjk-bold.otf": cjk_font_path(), "latin-bold.ttf": None}
-    for c in ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", "/usr/share/fonts/opentype/noto/NotoSans-Bold.ttf",
-              os.path.expanduser("~/Library/Fonts/NotoSans-Bold.ttf"), "/Library/Fonts/NotoSans-Bold.ttf"):
-        if os.path.exists(c):
-            picks["latin-bold.ttf"] = c
-            break
+    dev = font_path()
+    dirs = [os.path.dirname(dev), "/usr/share/fonts/truetype/noto", "/usr/share/fonts/opentype/noto",
+            os.path.expanduser("~/Library/Fonts"), "/Library/Fonts"]
+
+    def find(*names):
+        for d in dirs:
+            for n in names:
+                hits = sorted(glob.glob(os.path.join(d, n)))
+                if hits:
+                    return hits[0]
+        return None
+    # the captions are Black (900): Noto Sans Devanagari Black / ExtraBold when installed (Colab: fonts-noto-core)
+    picks = {"devanagari-bold.ttf": dev, "cjk-bold.otf": cjk_font_path(),
+             "devanagari-black.ttf": find("NotoSansDevanagari-Black.ttf", "NotoSansDevanagari-ExtraBold.ttf",
+                                          "NotoSansDevanagariUI-Black.ttf", "NotoSansDevanagari*Black*.ttf"),
+             "latin-bold.ttf": find("NotoSans-Bold.ttf"),
+             "latin-black.ttf": find("NotoSans-Black.ttf", "NotoSans-ExtraBold.ttf")}
     for name, src in picks.items():
         dst = os.path.join(out, name)
         if not src or not os.path.exists(src) or src.lower().endswith(".ttc"):
@@ -315,6 +424,73 @@ def qa(a):
     print("QA: zero blank / solid-colour walls in %d shots" % len(files))
 
 
+# ====================================================================== cast (optional AI emotion sheets)
+CAST_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def key_border(rgba, tol=235, feather=1):
+    """Outer-border flood fill: only background pixels CONNECTED TO THE IMAGE BORDER become transparent, so white
+    eyes, shirts and gloves inside a character's outline stay 100% opaque (global white keying would punch them out).
+    Background = white-ish (min(R, G, B) > tol: survives JPEG noise) or, for a coloured backdrop, within 28 of the
+    border's median colour. Edge: a `feather` px soft alpha ramp + colour decontamination (no white fringe)."""
+    from scipy import ndimage
+    x = rgba.astype(np.float32)
+    H, W = x.shape[:2]
+    if (x[[0, -1], :, 3] < 250).mean() > 0.5 and (x[:, [0, -1], 3] < 250).mean() > 0.5:
+        return rgba, False                                    # already cut out: keep it
+    rgb = x[..., :3]
+    border = np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    med = np.median(border, axis=0)
+    if med.min() > tol - 15:
+        cand = rgb.min(axis=2) > tol
+    else:
+        cand = np.abs(rgb - med).max(axis=2) < 28
+    lab, n = ndimage.label(cand)
+    edge_ids = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    bg = np.isin(lab, edge_ids[edge_ids > 0])
+    alpha = np.where(bg, 0.0, x[..., 3] / 255.0)
+    if feather > 0:
+        dist = ndimage.distance_transform_edt(~bg)            # px from the background, inside the figure
+        ramp = np.clip(dist / (feather + 1.0), 0.0, 1.0)
+        rim = (~bg) & (dist <= feather)
+        alpha = np.where(rim, alpha * np.maximum(0.35, ramp), alpha)
+        # decontaminate the rim: remove the backdrop colour mixed into the anti-aliased edge
+        a = np.clip(alpha[..., None], 0.05, 1.0)
+        bgc = med if med.min() <= tol - 15 else np.array([255.0, 255.0, 255.0])
+        rgb = np.where(rim[..., None], np.clip((rgb - bgc * (1 - a)) / a, 0, 255), rgb)
+    out = np.dstack([rgb, alpha * 255.0]).round().astype(np.uint8)
+    return out, True
+
+
+def cast(a):
+    """Drive cast/ -> keyed PNG sheets in every --dst (empty / missing folder: nothing to do, the bean-heads draw)"""
+    from PIL import Image
+    src = a.src
+    files = sorted(f for f in os.listdir(src) if f.lower().endswith(CAST_EXT)) if src and os.path.isdir(src) else []
+    if not files:
+        print("cast: no sheets in %s -- the drawn bean-head cast is used" % (src or "(none)"))
+        return 0
+    # one sheet per name: prefer .png, then .webp, .jpg, .jpeg
+    best = {}
+    for f in files:
+        stem, ext = os.path.splitext(f)
+        k = stem.lower()
+        rank = CAST_EXT.index(ext.lower())
+        if k not in best or rank < best[k][0]:
+            best[k] = (rank, f)
+    for d in a.dst:
+        os.makedirs(d, exist_ok=True)
+    for k, (_, f) in sorted(best.items()):
+        im = Image.open(os.path.join(src, f)).convert("RGBA")
+        out, keyed = key_border(np.asarray(im))
+        img = Image.fromarray(out, "RGBA")
+        for d in a.dst:
+            img.save(os.path.join(d, k + ".png"))
+        print("cast: %-12s <- %-22s %dx%d %s" % (k, f, im.width, im.height,
+                                                    "border flood-fill keyed" if keyed else "alpha kept"))
+    return len(best)
+
+
 # ====================================================================== finish
 def _probe_dur(path, stream):
     out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", stream, "-show_entries", "stream=duration",
@@ -374,7 +550,22 @@ def selftest(a):
         y = MU.sfx(k, seed=3)
         if y.ndim != 2 or y.shape[1] != 2:
             bad.append("sfx %s %s" % (k, y.shape))
-    print("selftest: %d ambience beds, music_bed, pulse_bed, %d sfx kinds checked" % (6, len(kinds)))
+    # outer-border flood fill: white background goes, white eyes / gloves enclosed by an outline stay opaque
+    img = np.full((60, 60, 4), 255, np.uint8)
+    img[10:50, 10:50, :3] = 30                                 # dark outline / body
+    img[20:30, 20:30, :3] = 250                                # white eye (JPEG-ish) inside the outline
+    img[2:5, 2:5, :3] = 241                                    # near-white JPEG noise on the backdrop
+    out, keyed = key_border(img)
+    if not keyed or out[0, 0, 3] != 0 or out[3, 3, 3] != 0 or out[25, 25, 3] != 255 or out[30, 30, 3] != 255:
+        bad.append("key_border: alpha bg %d noise %d eye %d body %d" % (out[0, 0, 3], out[3, 3, 3], out[25, 25, 3], out[30, 30, 3]))
+    # end drift: a hallucinated tail word stretched into trailing silence is pulled back onto the voice
+    m = np.zeros(1000, bool)
+    m[50:400] = True
+    ws = [dict(w="aa", t0=0.5, t1=1.5, s=0), dict(w="bb", t0=1.5, t1=2.6, s=0), dict(w="cc", t0=2.6, t1=9.0, s=0)]
+    ws, sp2, nf = repair_drift(ws, [(0.5, 9.0)], m, 1)
+    if ws[-1]["t1"] > 4.0 + 1e-6 or sp2[0][1] > 4.0 + 1e-6 or nf != 1:
+        bad.append("repair_drift: tail %.2f span %.2f fixed %d" % (ws[-1]["t1"], sp2[0][1], nf))
+    print("selftest: %d ambience beds, music_bed, pulse_bed, %d sfx kinds, border keying, drift repair checked" % (6, len(kinds)))
     if bad:
         raise SystemExit("selftest FAILED (not (n, 2) stereo):\n  " + "\n  ".join(bad))
     print("selftest: every bed and SFX is (n, 2) stereo -- no mono/stereo broadcast bugs")
@@ -389,8 +580,12 @@ def main():
     p.add_argument("--work", default="", help="Drive folder with custom_voiceover.*")
     p.add_argument("--build", required=True)
     p.add_argument("--estimate", action="store_true", help="no voice: text-length timings (default props only)")
+    p.add_argument("--estimate-total", type=float, default=0.0, help="scale the estimate to this video length (s)")
     p.add_argument("--no-whisper", action="store_true")
     p.add_argument("--default-out", default="", help="also write the timeline here (committed default props)")
+    p = sub.add_parser("cast")
+    p.add_argument("--src", default="", help="Drive folder with <name>.png|jpg|jpeg|webp emotion sheets")
+    p.add_argument("--dst", nargs="+", required=True, help="output folders (project cast/, Remotion public/cast/)")
     p = sub.add_parser("fonts")
     p.add_argument("--public", required=True)
     p = sub.add_parser("mix")
@@ -410,7 +605,8 @@ def main():
     p.add_argument("--upscale", default="", help="e.g. 1080x1920: lanczos upscale of a FAST_MODE render")
     sub.add_parser("selftest")
     a = ap.parse_args()
-    {"prepare": prepare, "fonts": fonts, "mix": mix, "qa": qa, "finish": finish, "selftest": selftest}[a.cmd](a)
+    {"prepare": prepare, "fonts": fonts, "cast": cast, "mix": mix, "qa": qa, "finish": finish,
+     "selftest": selftest}[a.cmd](a)
 
 
 if __name__ == "__main__":

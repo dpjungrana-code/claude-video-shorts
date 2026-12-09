@@ -1,106 +1,112 @@
-// Every shot of the Fukuoka short, by key. project.json lists, per voice line, which keys play and on which spoken
-// word each one cuts in; pipeline.py turns that into frames (cut = word onset - 2 f) and this file says what each
-// key looks like: set, light, camera (pure function of the frame), cast, set props, depth of field and kicks.
-// Camera grammar (upstream motion.md): every hold pushes in (dolly toward the look point), big reframes are cuts on
-// a word, impacts get a 7-frame sign-flipping kick, rolls of 3-5 degrees on tense beats, DOF on CU / MS, none on wides.
+// The Fukuoka short as six CONTINUOUS-CAMERA scenes ("the camera never stops"). project.json names one scene key on
+// the first line of each scene (lines without `shots` continue the running scene); pipeline.py turns that into frame
+// spans. Each key here is one camera path through timed keys (engine camera.ts: centripetal Catmull-Rom + monotone
+// time, handheld / drone micro-drift) anchored on SPOKEN WORDS of any line (W / L below), so the same choreography
+// fits the estimated timeline and the Whisper-aligned voice. Inside a scene the acting changes per beat (engine
+// emote.ts: emotion, pose, hand-held prop every ~1.5-3 s, blink + squash-and-stretch on each switch), drawn by
+// engine perform.ts from the AI emotion sheets in public/cast when present, else as the upgraded bean-heads.
+//   1 s1_street_arrival  night street: top-down crane over the arriving パトカー -> eye level, cuffs, the "?" tease
+//     s1_commute         day street, NOV 1: drone drop into a tracking shot of the man among commuters
+//   2 s2_apartment       mid-air -> corridor -> through the 305号室 door behind her -> orbit of the argument ->
+//                        ECU swoop onto the kitchen knife -> the threat -> the slashed jacket
+//   3 s3_arrest_pullout  officer comes in, handcuffs, 在留カード ECU on "visa", drone pull-out through the window
+//                        to the glowing night skyline
+//   5 s5_twist           NOV 16: corridor of 福岡地方検察庁 -> through the 検事室 door -> the red 不起訴 stamp ECU
+//   4 s4_interro         取調室: top-down crane, orbit, his statement (s4_flashback: the knife "joke"), the shrug
+//     s5_review          prosecutor reviews the evidence -> ECU of the 不起訴 notice
+//   6 s6_street          night street, commuters, the パトカー rolls in, an arrest (speed lines)
+//     s6_closing         the man calms down (x10) -> window pull-out to the skyline, drifting through the CTA
 // Positions are SET-LOCAL metres (sets.ts ORIGIN is added by world.ts). Japanese text lives only on sets.ts signs.
 import { LightName } from "../../../engines/cartoon_3d_short/src/engine/lights";
-import { person, blob, lidAt, LEAD, FPS, clamp01, smooth, viewOf, Stage, CamInfo, Who, FrontOpts, Expr } from "../../../engines/cartoon_3d_short/src/engine/cast";
+import { person, blob, FPS, clamp01, smooth, viewOf, lidAt, Stage, CamInfo, Who } from "../../../engines/cartoon_3d_short/src/engine/cast";
 import { Timeline, wordTime } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import { INK } from "../../../engines/cartoon_3d_short/src/engine/toon";
+import { rig, chain, Key, Cam, topDownCrane, doorwayFlythrough, smoothOrbit, windowDronePullout, Drift } from "../../../engines/cartoon_3d_short/src/engine/camera";
+import { Beat } from "../../../engines/cartoon_3d_short/src/engine/emote";
+import { perform, PerformOpts } from "../../../engines/cartoon_3d_short/src/engine/perform";
+import { sheetFor } from "../../../engines/cartoon_3d_short/src/engine/sprites";
 import { SetName, V3 } from "./sets";
 import { SignName, SIGNS, signTex } from "./signs";
 
+export type { Cam };
+
 // ---------------- context of one frame inside one shot ----------------
+export type LineT = { a: number; s: number; e: number; n: number };
 export type Ctx = {
   tl: Timeline; f: number; t: number;
   /** shot frames [a, b) and seconds */ a: number; b: number; ta: number; tb: number;
   line: number;
-  /** line span start (s, = sfx "at" origin: speech onset - 0.12) and speech onset / end */ la: number; ls: number; le: number;
-  /** onset (s) of the first word of this line starting with sub (nth match) */ w: (sub: string, nth?: number) => number;
-  drop: number;
+  /** line span start (s, = sfx "at" origin: speech onset - 0.12) and speech onset / end of the shot's first line */ la: number; ls: number; le: number;
+  /** onset (s) of the first word of the shot's line starting with sub (nth match) */ w: (sub: string, nth?: number) => number;
+  /** onset (s) of a word of ANY line (scenes span several lines) */ W: (li: number, sub: string, nth?: number) => number;
+  /** line li: span start a, speech onset s / end e, next line's span start n (or the video end) */ L: (li: number) => LineT;
+  drop: number; end: number;
 };
 export const makeCtx = (tl: Timeline, id: number, f: number): Ctx => {
-  const s = tl.shots[id], L = tl.lines[s.line];
-  const ls = L ? L.t0 : 0, le = L ? L.t1 : tl.duration;
+  const s = tl.shots[id];
+  const L = (li: number): LineT => {
+    const l = tl.lines[Math.max(0, Math.min(tl.lines.length - 1, li))], nx = tl.lines[li + 1];
+    return { a: li <= 0 ? 0 : Math.max(0, l.t0 - 0.12), s: l.t0, e: l.t1, n: nx ? Math.max(0, nx.t0 - 0.12) : tl.duration };
+  };
+  const l0 = L(s.line);
+  const W = (li: number, sub: string, nth = 0) => wordTime(tl, li, sub, nth);
   return {
-    tl, f, t: f / FPS, a: s.a, b: s.b, ta: s.a / FPS, tb: s.b / FPS, line: s.line,
-    la: s.line === 0 ? 0 : Math.max(0, ls - 0.12), ls, le,
-    w: (sub, nth = 0) => wordTime(tl, s.line, sub, nth), drop: tl.drop_time ?? 1e9,
+    tl, f, t: f / FPS, a: s.a, b: s.b, ta: s.a / FPS, tb: s.b / FPS, line: s.line, la: l0.a, ls: l0.s, le: l0.e,
+    w: (sub, nth = 0) => W(s.line, sub, nth), W, L,
+    drop: tl.drop_time ?? W(10, "नचलाउने"), end: tl.duration,
   };
 };
 
-// ---------------- camera ----------------
-export type Cam = { pos: V3; look: V3; fov: number; roll: number };
-type CamFn = (c: Ctx) => Cam;
-const glide = (u: number) => { const x = clamp01(u); return x * x * x * (x * (6 * x - 15) + 10); };
-/** push-in factor since f0 (rate per frame), with a punch (rate prate for n frames, 8 f soft edges) from frame fp */
-const pk = (f: number, f0: number, rate: number, fp = -1, prate = 0.006, n = 30) => {
-  const x = Math.max(0, f - f0);
-  let s = rate * x;
-  if (fp >= 0 && prate > rate) for (let i = 0; i < Math.min(f - fp, n); i++) s += (prate - rate) * Math.max(0, Math.min(1, (i + 0.5) / 8, (n - i - 0.5) / 8));
-  return Math.exp(-s);
-};
-const dollyC = (pos: V3, look: V3, k: number, fov = 40, roll = 0): Cam =>
-  ({ pos: [look[0] + (pos[0] - look[0]) * k, look[1] + (pos[1] - look[1]) * k, look[2] + (pos[2] - look[2]) * k], look, fov, roll });
-const zoomC = (pos: V3, look: V3, fov: number, k: number, roll = 0): Cam =>
-  ({ pos, look, fov: (360 / Math.PI) * Math.atan(Math.tan((fov * Math.PI) / 360) * k), roll });
-type HoldOpt = { fov?: number; roll?: number; rate?: number; punch?: (c: Ctx) => number; prate?: number; zoom?: boolean };
-/** a framing that pushes in from the shot's first frame (optionally punching in harder from a word) */
-const hold = (pos: V3, look: V3, o: HoldOpt = {}): CamFn => (c) => {
-  const k = pk(c.f, c.a, o.rate ?? 0.0022, o.punch ? Math.round(o.punch(c) * FPS) : -1, o.prate ?? 0.006);
-  return o.zoom ? zoomC(pos, look, o.fov ?? 40, k, o.roll ?? 0) : dollyC(pos, look, k, o.fov ?? 40, o.roll ?? 0);
-};
-const lerpCam = (A: Cam, B: Cam, u: number): Cam => ({
-  pos: A.pos.map((v, i) => v + (B.pos[i] - v) * u) as V3, look: A.look.map((v, i) => v + (B.look[i] - v) * u) as V3,
-  fov: A.fov + (B.fov - A.fov) * u, roll: A.roll + (B.roll - A.roll) * u,
-});
-/** a symmetric smootherstep glide from framing A to B, centred on time tm(c), dur frames long */
-const glideTo = (A: CamFn, B: CamFn, tm: (c: Ctx) => number, dur = 24): CamFn => (c) =>
-  lerpCam(A(c), B(c), glide((c.f - (tm(c) * FPS - dur / 2)) / dur));
 // ---------------- props the world poses per shot ----------------
 export type Props = {
-  /** the patrol car (street): set-local position, yaw, light bar on */ car?: { x: number; z: number; yaw?: number; on: boolean };
-  /** apartment door 0 closed .. 1 open */ door?: number;
-  /** stage: gavel angle 0 struck .. 1 raised; card crack 0..1; red glow 0..1 */ gavel?: number; crack?: number; glow?: number;
-  /** prosecutor's desk: stamp height above the paper (m; null = hidden); 不起訴 imprint 0..1 */ stamp?: number | null; mark?: number;
+  /** the patrol car (street): set-local ground centre, yaw (0 = heading +z), light bar on */ car?: { x: number; z: number; yaw?: number; on: boolean };
+  /** apartment door 0 closed .. 1 open (outward) */ door?: number;
+  /** 検事室 door 0 closed .. 1 open (inward) */ prosDoor?: number;
+  /** the kitchen knife: 0 in its block .. 1 pulled out of frame (then hidden: it is in his hand) */ knife?: number;
+  /** 在留カード on the low table (default shown) */ card?: boolean;
+  /** prosecutor's desk: stamp height above the paper (m; null = hidden), its slide off the paper (m, +x); 不起訴 imprint 0 / 1 */
+  stamp?: number | null; stampX?: number; mark?: number;
 };
 
-// ---------------- cast ----------------
-export const MAN: Who = { i: 1, okey: "man", o: { jacket: "#36507a", pants: "#2c3140", boots: "#2a2220", hat: "hair", hair: "#141012", skin: "#b07a52", glasses: true, moustache: "#1a1210", zip: "#a9bbd6" } };
-export const GF: Who = { i: 2, okey: "gf", o: { jacket: "#b5463c", pants: "#3a3550", boots: "#3a2a22", hat: "longhair", hair: "#1a1414", skin: "#c48a62", bindi: true } };
-export const COP: Who = { i: 3, okey: "cop", o: { jacket: "#22304f", pants: "#1d2740", boots: INK, hat: "police", cap: "#1d2a48", skin: "#f0caa4", badge: "#e8c45a", belt: "#15151a" } };
-export const DET: Who = { i: 4, okey: "det", o: { jacket: "#4a4f5c", pants: "#2c2f38", boots: "#2a2220", hat: "hair", hair: "#2a2220", skin: "#efc9a2", tie: "#3a5a8a" } };
-export const PROS: Who = { i: 5, okey: "pros", o: { jacket: "#2b2f3a", pants: "#2b2f3a", boots: INK, hat: "hair", hair: "#3a3a40", skin: "#ecc7a0", tie: "#7a1f2b", glasses: true, build: "stout" } };
-const EXTRA: Who[] = [
-  { i: 6, okey: "x6", o: { jacket: "#e8a13a", pants: "#3b4a6a", boots: "#f1ede4", hat: "hair", hair: "#2a1d18", skin: "#f2cfae" } },
-  { i: 7, okey: "x7", o: { jacket: "#5d8f6a", pants: "#2f2f38", boots: "#3a2a22", hat: "longhair", hair: "#3a2418", skin: "#f5d4b5" } },
-  { i: 8, okey: "x8", o: { jacket: "#e9e4d8", pants: "#4a4f5c", boots: INK, hat: "hair", hair: "#111", skin: "#eec8a4", tie: "#2a3f8f" } },
-];
+// ---------------- cast (sheet = file names looked up in public/cast, first hit wins) ----------------
+export const MAN: Who = { i: 1, okey: "man", sheet: ["man"], o: { jacket: "#36507a", pants: "#2c3140", boots: "#2a2220", hat: "hair", hair: "#141012", skin: "#b07a52", glasses: true, moustache: "#1a1210", zip: "#a9bbd6", tie: "#7a1f2b" } };
+export const GF: Who = { i: 2, okey: "gf", sheet: ["girlfriend", "gf", "woman"], o: { jacket: "#b5463c", pants: "#3a3550", boots: "#3a2a22", hat: "longhair", hair: "#1a1414", skin: "#c48a62", bindi: true } };
+export const COP: Who = { i: 3, okey: "cop", sheet: ["officer", "police", "cop"], o: { jacket: "#22304f", pants: "#1d2740", boots: INK, hat: "police", cap: "#1d2a48", skin: "#f0caa4", badge: "#e8c45a", belt: "#15151a" } };
+export const PROS: Who = { i: 5, okey: "pros", sheet: ["prosecutor", "pros"], o: { jacket: "#2b2f3a", pants: "#2b2f3a", boots: INK, hat: "hair", hair: "#3a3a40", skin: "#ecc7a0", tie: "#7a1f2b", glasses: true, build: "stout" } };
+export const CAST = { MAN, GF, COP, PROS };
 
-const FRONT = { side: false, mirror: false };
-/** a standing / sitting front-view character with blinks and a contact shadow */
-const put = (c: Ctx, cam: CamInfo, out: Stage, who: Who, x: number, y: number, z: number, fo: FrontOpts, swaps: number[] = [], shadow = true) => {
-  out.places.push(person(cam, who, x, y, z, FRONT, { mode: "stand", ...fo, blink: lidAt(c.t, who.i, swaps) }));
-  if (shadow) blob(cam, out, x, y, z);
+/** a timed walk: [t, x, z] waypoints, smooth per leg; before / after it the walker stands at the ends */
+type Way = [number, number, number];
+const walkAt = (t: number, ws: Way[]) => {
+  if (t <= ws[0][0]) return { x: ws[0][1], z: ws[0][2], moving: false, dx: 0, dz: 1 };
+  for (let i = 0; i + 1 < ws.length; i++) {
+    const [t0, x0, z0] = ws[i], [t1, x1, z1] = ws[i + 1];
+    if (t < t1) {
+      const u = smooth((t - t0) / Math.max(1e-3, t1 - t0)), d = Math.hypot(x1 - x0, z1 - z0) || 1;
+      return { x: x0 + (x1 - x0) * u, z: z0 + (z1 - z0) * u, moving: d > 0.05 && u > 0.04 && u < 0.96, dx: (x1 - x0) / d, dz: (z1 - z0) / d };
+    }
+  }
+  const l = ws[ws.length - 1];
+  return { x: l[1], z: l[2], moving: false, dx: 0, dz: 1 };
 };
-/** someone walking along (dx, dz) at 1.1 m/s: side or front view picked from the camera */
-const walker = (c: Ctx, cam: CamInfo, out: Stage, who: Who, x: number, y: number, z: number, dx: number, dz: number, fo: FrontOpts = {}) => {
-  const v = viewOf(cam, x, z, dx, dz), phase = c.t * 1.0 + who.i * 0.37;
-  out.places.push(person(cam, who, x, y, z, v, { mode: "stroll", phase, ...fo, blink: lidAt(c.t, who.i) }, { mode: "march", phase, stride: 0.8 * Math.max(0.3, v.fs), expr: fo.expr }));
-  blob(cam, out, x, y, z);
+/** someone acting along a walk: front view standing, stroll while moving (side view for drawn cards) */
+const actor = (c: Ctx, cam: CamInfo, out: Stage, who: Who, y: number, ws: Way[], beats: Beat[], o: PerformOpts = {}) => {
+  const p = walkAt(c.t, ws);
+  if (p.moving) {
+    const v = viewOf(cam, p.x, p.z, p.dx, p.dz);
+    if (v.side && !sheetFor(who.sheet)) {
+      // drawn side view while crossing the frame (a sheet character keeps its front card: perform bobs it)
+      const ph = c.t * 1.0 + who.i * 0.37;
+      out.places.push(person(cam, who, p.x, y, p.z, v, { mode: "stroll", phase: ph, blink: lidAt(c.t, who.i) }, { mode: "march", phase: ph, stride: 0.8 * Math.max(0.3, v.fs) }));
+      blob(cam, out, p.x, y, p.z);
+      return;
+    }
+    return perform(c, cam, out, who, p.x, y, p.z, beats, { ...o, mode: "stroll", phase: c.t });
+  }
+  return perform(c, cam, out, who, p.x, y, p.z, beats, o);
 };
-/** expression timeline: base, then each [time, expr] from its time (changes land LEAD before the word) */
-const ex = (c: Ctx, base: Expr, steps: [number, Expr][]): [Expr, number[]] => {
-  let e = base;
-  for (const [t, x] of steps) if (c.t >= t - LEAD) e = x;
-  return [e, steps.map((s) => s[0])];
-};
-/** mouth flaps while this line's words are spoken (for the man's quoted line) */
-const talking = (c: Ctx, base: Expr = "neutral"): Expr => {
-  const on = c.tl.words.some((w) => w.s === c.line && c.t >= w.t0 && c.t < w.t1 - 0.04);
-  return on && Math.floor(c.f / 3) % 2 === 0 ? "talk" : base;
-};
+const at = (x: number, z: number): Way[] => [[0, x, z]];
+
 /** a screen-facing effect card made from a sign canvas, popping in over 6 frames from time t0 */
 const card = (c: Ctx, out: Stage, name: SignName, x: number, y: number, z: number, w: number, t0: number) => {
   if (c.t < t0) return;
@@ -112,313 +118,326 @@ const card = (c: Ctx, out: Stage, name: SignName, x: number, y: number, z: numbe
 // ---------------- shot definitions ----------------
 export type ShotDef = {
   set: SetName; light: LightName; label: string;
-  cam: CamFn;
+  cam: (c: Ctx) => Cam;
   cast?: (c: Ctx, cam: CamInfo, out: Stage) => void;
   props?: (c: Ctx) => Props;
-  /** lens blur strength (cInf): 0 on wides, 10-16 on CU / MS */ dof?: number;
+  /** lens blur strength (cInf): 0 on wides / skyline, 8-14 on close and medium framings */ dof?: number | ((c: Ctx) => number);
   /** focus point (set-local); default = the camera's look point */ focus?: (c: Ctx) => V3;
-  /** impact kicks (s) */ kicks?: (c: Ctx) => number[];
+  /** impact kicks (s): a 7-frame sign-flipping camera shake */ kicks?: (c: Ctx) => number[];
+  /** fog override [near, far] (m): the skyline pull-outs see 600+ m of city */ fog?: [number, number];
 };
+/** a scene camera: keys built from the frame's word times, then the rig (spline + drift) */
+const R = (keys: (c: Ctx) => Key[], d: Drift = {}) => (c: Ctx) => rig(keys(c), c.t, d);
+const ramp = (t: number, t0: number, t1: number) => smooth((t - t0) / Math.max(1e-3, t1 - t0));
+/** ease-out arrival along z (cubic): a car braking to its mark */
+const arrive = (t: number, t0: number, t1: number, z0: number, z1: number) => { const u = clamp01((t - t0) / Math.max(1e-3, t1 - t0)); return z0 + (z1 - z0) * (1 - (1 - u) ** 3); };
 
-// street layout: road x in [-4, 4] (y 0), sidewalks |x| > 4 (y 0.141); the car parks on the left lane
-const CAR_PARK = { x: -2.6, z: -9.5, on: true };
-const SW = 0.141;
-// apartment marks
-const A_MAN: V3 = [-0.45, 0, 0.15], A_GF: V3 = [0.45, 0, 0.32], A_COUNTER: V3 = [-1.0, 0, 1.5], A_GF_BACK: V3 = [0.75, 0, -0.35];
-// interrogation: the man seated at the table end (chair x = -1.0, seat 0.45), the detective standing behind the table
-// (a 9:16 frame cannot hold two people at opposite table ends)
-const I_MAN: V3 = [-1.0, 0.42, 0.05], I_DET: V3 = [0.05, 0, -1.05];
-// prosecutor's office: seated behind the desk
-const P_PROS: V3 = [0, 0.42, -1.55];
+// ---- street marks: the car keeps left heading +z (toward the lens) and parks at x 2.3; the road is x in [-4, 4] ----
+const CAR_X = 2.3, CAR_Z = -9.5, SW = 0.141;
+// ---- apartment marks ----
+const A_MAN: V3 = [-0.45, 0, 0.15], A_GF: V3 = [0.45, 0, 0.32], A_COUNTER: V3 = [-1.0, 0, 1.5], A_GF_BACK: V3 = [0.62, 0, -0.05];
+const KNIFE: V3 = [-1.25, 1.2, 2.075], CARD: V3 = [0.05, 0.364, -1.32], WIN: V3 = [0.45, 1.45, -3.6];
+// ---- interrogation: the man seated at the table end, the officer standing behind the table with his notebook ----
+const I_MAN: V3 = [-1.0, 0.42, 0.05], I_COP: V3 = [0.2, 0, -1.0];
+// ---- prosecutor's office: seated behind the desk; the decision document under the stamp ----
+const P_PROS: V3 = [0, 0.42, -1.55], DOC: V3 = [0, 0.785, -0.62];
 
-const arrest = (c: Ctx, cam: CamInfo, out: Stage, sad: Expr, swapAt: number[] = []) => {
-  put(c, cam, out, COP, -1.75, 0, -4.95, { expr: "determined", prop: ["reach", 0.85], facing: 1 }, swapAt);
-  put(c, cam, out, MAN, -0.95, 0, -4.6, { expr: sad, prop: "cuffs", facing: -1, headTilt: 0.06 }, swapAt);
-};
+const D_IN: Drift = { pos: 0.012, look: 0.008, roll: 0.003 };      // handheld, interiors
+const D_AIR: Drift = { pos: 0.05, look: 0.03, roll: 0.004, speed: 0.6 }; // drone, exteriors
 
 export const SHOTS: Record<string, ShotDef> = {
-  // ===== L0 hook: night street, パトカー, the arrest =====
-  hook_street_wide: {
-    set: "street", light: "night", label: "Night street + パトカー (hook)",
-    cam: hold([3.4, 3.0, 7.0], [-1.3, 1.5, -6.0], { fov: 44, rate: 0.003 }),
-    props: () => ({ car: CAR_PARK }),
-    cast: (c, cam, out) => { arrest(c, cam, out, "scared"); walker(c, cam, out, EXTRA[2], 5.4, SW, -16 + 1.1 * (c.t - c.ta), 0, 1); },
-  },
-  hook_cuffs_cu: {
-    set: "street", light: "night", label: "Cuffs CU (पक्राउ)", dof: 14,
-    cam: hold([0.35, 1.5, -2.3], [-0.95, 1.3, -4.6], { fov: 36, roll: -0.06, rate: 0.0035 }),
-    props: () => ({ car: CAR_PARK }),
-    cast: (c, cam, out) => arrest(c, cam, out, "sad"),
-    kicks: (c) => [c.ta + 0.07],
-  },
-  hook_question: {
-    set: "street", light: "night", label: "Twist tease ? (तर)", dof: 12,
-    cam: hold([1.2, 1.15, -2.3], [-0.75, 1.75, -4.6], { fov: 40, roll: 0.06, rate: 0.003 }),
-    props: () => ({ car: CAR_PARK }),
+  // ================= 1. night street: パトカー arrival (L0) =================
+  s1_street_arrival: {
+    set: "street", light: "night", label: "1 Night street: crane over the arriving パトカー",
+    cam: R((c) => {
+      const P = c.W(0, "पक्राउ"), Q = c.W(0, "तर"), E = c.L(1).a;
+      return chain(
+        topDownCrane({ t0: 0, t1: P, center: [2.6, 0, -8.0], high: 11, back: 6.5, yaw: 0.6, eye: [-1.1, 1.6, -1.3], settle: [1.0, 1.35, -5.8], fov: 50 }),
+        [{ t: Q, pos: [-0.25, 1.55, -2.9], look: [0.95, 1.5, -5.6], fov: 38 },
+          { t: E + 0.3, pos: [0.15, 1.62, -3.7], look: [0.95, 1.6, -5.6], fov: 34, roll: 0.03 }],
+      );
+    }, D_AIR),
+    dof: (c) => 10 * ramp(c.t, c.W(0, "पक्राउ") - 0.9, c.W(0, "पक्राउ") - 0.2),
+    props: (c) => ({ car: { x: CAR_X, z: arrive(c.t, 0, Math.min(3.0, c.W(0, "पक्राउ") - 0.3), -48, CAR_Z), on: true } }),
     cast: (c, cam, out) => {
-      const [e, sw] = ex(c, "shock", [[c.w("सोच्नै"), "worried"]]);
-      put(c, cam, out, MAN, -0.95, 0, -4.6, { expr: e, prop: "cuffs", facing: 1, look: 0.4 }, sw);
-      card(c, out, "question", -0.35, 2.12, -4.45, 0.36, c.ta + 0.12);
+      const P = c.W(0, "पक्राउ"), Q = c.W(0, "तर");
+      actor(c, cam, out, COP, 0, at(1.7, -5.95), [{ t: 0, emo: "neutral", prop: "handcuffs" }, { t: P, emo: "angry", prop: "reach", to: 0.85 }], { facing: -1 });
+      actor(c, cam, out, MAN, 0, at(0.9, -5.6), [
+        { t: 0, emo: "angry" }, { t: P, emo: "shocked", prop: "cuffs" }, { t: Q, emo: "pleading", prop: "cuffs", look: 0.4 },
+        { t: c.W(0, "सोच्नै"), emo: "thinking", prop: "cuffs", look: 0.4 },
+      ], { facing: 1 });
+    },
+    kicks: (c) => [c.W(0, "पक्राउ")],
+  },
+  s1_commute: {
+    set: "street", light: "day", label: "1 Day street NOV 1: drone drop into the commute",
+    cam: (c) => {
+      const a = c.L(1).a, E = c.L(2).a, z = (t: number) => -24 + 1.15 * (t - a);
+      const k = (t: number, p: V3, l: V3, fov = 42): Key => ({ t, pos: [5.1 + p[0], p[1], z(t) + p[2]], look: [5.1 + l[0], l[1], z(t) + l[2]], fov });
+      return rig([
+        k(a, [-4.5, 7.2, 9.5], [0, 1.0, 0], 46), k(a + 0.42 * (E - a), [-2.6, 2.3, 4.6], [0, 1.25, 0], 42),
+        k(c.W(1, "फुकुओकामा"), [-1.5, 1.65, 3.1], [0, 1.35, 0], 40), k(E + 0.3, [-0.95, 1.55, 2.25], [0.1, 1.45, 0], 36),
+      ], c.t, D_AIR);
+    },
+    dof: (c) => 9 * ramp(c.t, c.W(1, "फुकुओकामा") - 0.6, c.W(1, "फुकुओकामा")),
+    focus: (c) => [5.1, 1.4, -24 + 1.15 * (c.t - c.L(1).a)],
+    cast: (c, cam, out) => {
+      const a = c.L(1).a, z = -24 + 1.15 * (c.t - a);
+      perform(c, cam, out, MAN, 5.1, SW, z, [{ t: a, emo: "neutral", prop: "bag" }, { t: c.W(1, "३२"), emo: "smug", prop: "bag" }, { t: c.W(1, "कम्पनीमा"), emo: "laugh", prop: "bag" }], { mode: "stroll", phase: c.t });
     },
   },
-  // ===== L1 day street, November 1 =====
-  day_nov1_banner: {
-    set: "street", light: "day", label: "Day street NOV 1 banner",
-    cam: glideTo(hold([1.0, 1.5, 9.0], [5.2, 4.4, -4.0], { fov: 42 }), hold([1.4, 1.6, 8.0], [4.6, 2.6, -6.0], { fov: 42 }), (c) => c.ta + 1.0, 36),
-    cast: (c, cam, out) => {
-      const dt = c.t - c.ta;
-      walker(c, cam, out, EXTRA[0], -5.3, SW, -8 + 1.1 * dt, 0, 1);
-      walker(c, cam, out, EXTRA[1], -5.6, SW, 5 - 1.0 * dt, 0, -1);
-      walker(c, cam, out, MAN, 5.3, SW, -11 + 1.2 * dt, 0, 1, { prop: "bag", expr: "neutral" });
-    },
-  },
-  day_man_walk: {
-    set: "street", light: "day", label: "Man walks to work (फुकुओकामा)", dof: 10,
-    cam: (c) => { const z = -6 + 1.2 * (c.t - c.ta); return dollyC([4.55, 1.55, z + 4.0], [5.3, 1.3, z], pk(c.f, c.a, 0.0015), 38, 0); },
-    focus: (c) => [5.3, 1.4, -6 + 1.2 * (c.t - c.ta)],
-    cast: (c, cam, out) => {
-      const dt = c.t - c.ta;
-      walker(c, cam, out, MAN, 5.3, SW, -6 + 1.2 * dt, 0, 1, { prop: "bag", expr: dt > 1.2 ? "smile_closed" : "neutral" });
-      walker(c, cam, out, EXTRA[2], 5.9, SW, -14 + 0.9 * dt, 0, 1);
-    },
-  },
-  // ===== L2-L6 apartment =====
-  apt_door_arrive: {
-    set: "apt", light: "interior", label: "1K apartment: she arrives",
-    cam: hold([-0.9, 1.5, -2.6], [0.55, 1.2, 2.0], { fov: 42, rate: 0.0025 }),
-    props: (c) => ({ door: smooth((c.t - c.la - 0.6) / 0.6) }),
-    cast: (c, cam, out) => {
-      const u = smooth((c.t - c.la - 1.2) / 1.6), gz = 3.0 - 0.95 * u, gx = 1.0 - 0.25 * u;
-      if (c.t > c.la + 0.8) put(c, cam, out, GF, gx, 0, gz, { expr: "smile", mode: u > 0 && u < 1 ? "stroll" : "stand", phase: c.t, facing: 0 });
-      put(c, cam, out, MAN, -0.45, 0, 0.6, { expr: c.t > c.la + 1.0 ? "smile" : "neutral", wave: c.t > c.la + 1.0 ? Math.sin(c.t * 9) : undefined, facing: 1 });
-    },
-  },
-  apt_argue_wide: {
-    set: "apt", light: "interior", label: "Apartment argument (wide)",
-    cam: hold([0.15, 1.5, 2.85], [0, 1.25, -0.3], { fov: 42, rate: 0.0022 }),
-    cast: (c, cam, out) => {
-      const [e, sw] = ex(c, "talk", [[c.w("झगडा"), "angry"]]);
-      put(c, cam, out, MAN, ...A_MAN, { expr: e, facing: 1, prop: c.t > c.w("झगडा") ? ["point", 1] : null }, sw);
-      put(c, cam, out, GF, ...A_GF, { expr: e === "talk" ? "neutral" : "angry", facing: -1 }, sw);
-    },
-  },
-  apt_argue_ots: {
-    set: "apt", light: "interior", label: "Argument OTS (झगडा)", dof: 14,
-    cam: hold([0.45, 1.55, 2.05], [A_MAN[0], 1.42, A_MAN[2]], { fov: 38, roll: 0.04, rate: 0.003 }),
-    focus: () => [A_MAN[0], 1.5, A_MAN[2]],
-    cast: (c, cam, out) => {
-      put(c, cam, out, MAN, ...A_MAN, { expr: Math.floor(c.f / 4) % 3 ? "yell" : "angry", facing: 1, prop: ["point", 1] });
-    },
-  },
-  apt_escalate: {
-    set: "apt", light: "interior", label: "Escalation two-shot", dof: 10,
-    cam: hold([0.05, 1.45, 3.05], [0, 1.35, 0.2], { fov: 40, roll: 0.05, rate: 0.0035 }),
-    cast: (c, cam, out) => {
-      put(c, cam, out, MAN, -0.38, 0, 0.18, { expr: "yell", facing: 1, prop: ["point", 1] });
-      put(c, cam, out, GF, 0.38, 0, 0.3, { expr: Math.floor(c.f / 5) % 2 ? "yell" : "angry", facing: -1 });
-    },
-  },
-  apt_grab: {
-    set: "apt", light: "interior", label: "He grabs her jacket (ज्याकेट)", dof: 14,
-    cam: hold([0.0, 1.38, 2.45], [0, 1.25, 0.25], { fov: 38, roll: -0.05, rate: 0.004 }),
-    cast: (c, cam, out) => {
-      const k = smooth((c.t - c.ta) / 0.25);
-      put(c, cam, out, MAN, -0.36, 0, 0.18, { expr: "angry", facing: 1, prop: ["reach", k] });
-      put(c, cam, out, GF, 0.34, 0, 0.3, { expr: k > 0.6 ? "scared" : "angry", facing: -1, prop: "chest" }, [c.ta + 0.15]);
-    },
-    kicks: (c) => [c.ta + 0.25],
-  },
-  apt_knife_low: {
-    set: "apt", light: "interior", label: "Kitchen knife (low angle)", dof: 8,
-    cam: hold([0.75, 0.6, -0.55], [A_COUNTER[0], 1.35, A_COUNTER[2]], { fov: 40, roll: -0.07, rate: 0.003 }),
-    cast: (c, cam, out) => {
-      const k = smooth((c.t - c.ta - 0.15) / 0.45);
-      put(c, cam, out, MAN, ...A_COUNTER, { expr: "angry", facing: 1, prop: ["knife", k] });
-    },
-    kicks: (c) => [c.ta + 0.5],
-  },
-  apt_gf_scared: {
-    set: "apt", light: "interior", label: "She is threatened (नराम्रो)", dof: 14,
-    cam: hold([-0.25, 1.52, 1.0], [A_GF_BACK[0], 1.45, A_GF_BACK[2]], { fov: 36, roll: 0.05, rate: 0.004 }),
-    cast: (c, cam, out) => put(c, cam, out, GF, ...A_GF_BACK, { expr: "scared", facing: -1, prop: "chest" }),
-  },
-  apt_slash_cu: {
-    set: "apt", light: "interior", label: "Knife only cuts the jacket", dof: 14,
-    cam: hold([0.4, 1.25, 1.45], [A_GF_BACK[0], 1.12, A_GF_BACK[2]], { fov: 36, rate: 0.003 }),
-    cast: (c, cam, out) => put(c, cam, out, GF, ...A_GF_BACK, { expr: "scared", facing: -1, prop: "chest", slash: smooth((c.t - c.ta - 0.12) / 0.2) }),
-    kicks: (c) => [c.ta + 0.2],
-  },
-  apt_relief: {
-    set: "apt", light: "interior", label: "No injury (धन्य)", dof: 10,
-    cam: hold([1.15, 1.5, -2.9], [0.0, 1.3, 0.9], { fov: 40, rate: 0.002 }),
-    focus: () => [A_GF_BACK[0], 1.4, A_GF_BACK[2]],
-    cast: (c, cam, out) => {
-      put(c, cam, out, GF, ...A_GF_BACK, { expr: "relief", facing: 1, prop: "chest", slash: 1 });
-      put(c, cam, out, MAN, ...A_COUNTER, { expr: "shock", facing: -1, prop: ["knife", 0] });
-    },
-  },
-  // ===== L7 police =====
-  street_police_arrive: {
-    set: "street", light: "night", label: "パトカー arrives",
-    cam: hold([2.4, 0.6, -2.0], [-1.6, 1.15, -14.0], { fov: 40, rate: 0.002 }),
-    props: (c) => ({ car: { x: CAR_PARK.x, z: CAR_PARK.z - 30 * (1 - smooth((c.t - c.ta) / 2.2)) ** 1.0, on: true } }),
-  },
-  street_arrest: {
-    set: "street", light: "night", label: "Arrest at the car (पक्राउ)", dof: 10,
-    cam: hold([1.3, 1.6, -1.6], [-1.4, 1.3, -6.0], { fov: 38, roll: -0.04, rate: 0.0025 }),
-    props: () => ({ car: CAR_PARK }),
-    cast: (c, cam, out) => arrest(c, cam, out, "sad"),
-  },
-  // ===== L8-L9 verdict stage =====
-  stage_gavel: {
-    set: "stage", light: "stage", label: "Spotlight: gavel", dof: 12,
-    cam: hold([3.3, 1.5, 2.5], [1.7, 1.1, 0.65], { fov: 36, rate: 0.003 }),
-    props: (c) => { const ti = c.la + 1.45, k = c.t < ti - 0.17 ? 1 : c.t < ti ? (ti - c.t) / 0.17 : Math.min(0.12, (c.t - ti) * 0.6); return { gavel: k, crack: 0, glow: 0 }; },
-    kicks: (c) => [c.la + 1.45],
-  },
-  stage_card: {
-    set: "stage", light: "stage", label: "在留カード cracks (भिसा)", dof: 10,
-    cam: hold([0, 1.45, 1.55], [0, 1.45, -1.62], { fov: 38, rate: 0.0025, punch: (c) => c.ta, prate: 0.006 }),
-    props: (c) => { const k = smooth((c.t - c.ta - 0.1) / 0.45); return { gavel: 0, crack: k, glow: k * (0.75 + 0.25 * Math.sin(c.t * 7)) }; },
-    kicks: (c) => [c.ta + 0.2],
-  },
-  stage_man_alone: {
-    set: "stage", light: "stage", label: "Alone in the spotlight",
-    cam: hold([0, 4.6, 7.4], [0, 0.9, 0], { fov: 40, rate: 0.0018 }),
-    props: () => ({ gavel: 0, crack: 1, glow: 0.6 }),
-    cast: (c, cam, out) => put(c, cam, out, MAN, 0, 0.28, 0.2, { expr: "sad", headTilt: 0.08 }),
-  },
-  // ===== L10 prosecutors office, the 不起訴 twist =====
-  pros_ext: {
-    set: "prosExt", light: "day", label: "福岡地方検察庁 (NOV 16)",
-    cam: hold([-0.7, 1.45, 11.0], [0, 3.2, -4.0], { fov: 44, rate: 0.0025 }),
-  },
-  pros_decide: {
-    set: "prosInt", light: "office", label: "Prosecutor decides (अचम्मको)", dof: 10,
-    cam: hold([0.35, 1.45, 1.35], [0, 1.15, -1.2], { fov: 38, roll: 0.03, rate: 0.003 }),
-    props: () => ({ stamp: 0.25, mark: 0 }),
-    cast: (c, cam, out) => put(c, cam, out, PROS, ...P_PROS, { expr: "stern", mode: "sit", prop: "file" }, [], false),
-  },
-  pros_stamp: {
-    set: "prosInt", light: "office", label: "不起訴 stamp (drop)", dof: 12,
-    cam: hold([0.0, 1.32, -0.18], [0, 0.78, -0.62], { fov: 40, rate: 0.0025 }),
+
+  // ================= 2. the apartment: doorway fly-through, the argument, the knife (L2-L6) =================
+  s2_apartment: {
+    set: "apt", light: "interior", label: "2 Apartment: through the 305 door, argument orbit, knife ECU",
+    cam: R((c) => {
+      const L2 = c.L(2), L5 = c.L(5), L6 = c.L(6), kt = c.W(5, "छुरी") + 0.2, n6 = L6.n;
+      const kd: V3 = [0.5, 0.28, -0.82];
+      const near = (k: number): V3 => [KNIFE[0] + kd[0] * 0.36 * k, KNIFE[1] + kd[1] * 0.36 * k, KNIFE[2] + kd[2] * 0.36 * k];
+      return chain(
+        doorwayFlythrough({ t0: L2.a, t1: L2.e + 0.15, door: [0.95, 1.55, 3.34], dir: [0, -1], target: [0.0, 1.3, 0.25], approach: 4.0, fov: 44, endPos: [0.72, 1.52, 2.25] }),
+        smoothOrbit({ t0: c.L(3).a + 0.25, t1: L5.a - 0.05, center: [0, 1.3, 0.22], r: 2.1, r1: 1.6, a0: 0.3, a1: -0.72, h: 1.55, h1: 1.45, look: [0, 1.3, 0.22], fov: 42 }),
+        [
+          { t: kt - 0.3, pos: near(1), look: KNIFE, fov: 34 },
+          { t: kt + 0.2, pos: near(0.85), look: [KNIFE[0], KNIFE[1] + 0.06, KNIFE[2]], fov: 33 },
+          { t: kt + 1.0, pos: [0.95, 1.5, 2.55], look: [-0.1, 1.25, 0.6], fov: 40 },
+          { t: c.W(5, "नराम्रो") + 0.2, pos: [0.85, 1.45, 1.75], look: [0.45, 1.3, -0.05], fov: 40 },
+          { t: L6.s + 0.12, pos: [0.0, 1.4, 0.75], look: [A_GF_BACK[0], 1.15, A_GF_BACK[2]], fov: 36, roll: -0.03 },
+          { t: c.W(6, "धन्य"), pos: [0.3, 1.5, -1.7], look: [A_GF_BACK[0], 1.3, A_GF_BACK[2]], fov: 44 },
+          { t: n6 + 0.3, pos: [0.5, 1.62, -3.0], look: [0.0, 1.2, 0.6], fov: 52 },
+        ],
+      );
+    }, D_IN),
+    dof: (c) => 8 + 6 * (1 - ramp(Math.abs(c.t - c.W(5, "छुरी") - 0.2), 0.3, 0.7)),
     props: (c) => {
-      const td = c.drop, t = c.t;
-      const lift = t < td ? 0.32 * (1 - clamp01((t - c.ta) / Math.max(0.05, td - c.ta)) ** 2) : t < td + 0.45 ? 0 : 0.5 * smooth((t - td - 0.45) / 0.35);
-      return { stamp: lift, mark: t >= td ? 1 : 0 };
+      const kt = c.W(5, "छुरी") + 0.2;
+      return { door: ramp(c.t, c.L(2).a + 0.05, c.L(2).a + 0.55), knife: ramp(c.t, kt, kt + 0.3) };
+    },
+    cast: (c, cam, out) => {
+      const L2 = c.L(2), L3 = c.L(3), L4 = c.L(4), L5 = c.L(5), L6 = c.L(6), D = L2.e + 0.15 - L2.a;
+      const kt = c.W(5, "छुरी") + 0.2, J = c.W(4, "ज्याकेट"), G = c.W(3, "झगडा"), N = c.W(5, "नराम्रो"), Dh = c.W(6, "धन्य");
+      actor(c, cam, out, MAN, 0, [[L5.a, ...pick(A_MAN)], [L5.a + 0.5, ...pick(A_COUNTER)]], [
+        { t: 0, emo: "neutral" }, { t: L2.s + 1.3, emo: "laugh", wave: true }, { t: L3.s, emo: "talk", talk: true },
+        { t: G, emo: "angry", prop: "point", talk: true }, { t: L4.s + 0.9, emo: "angry", prop: "point", talk: true, headTilt: -0.05 },
+        { t: J, emo: "angry", prop: "reach", ease: 0.25 }, { t: L5.a, emo: "angry" },
+        { t: kt + 0.3, emo: "angry", prop: "knife", ease: 0.3 }, { t: N, emo: "angry", prop: "knife", talk: true, headTilt: 0.06 },
+        { t: L6.s + 0.3, emo: "shocked", prop: "knife", to: 0.4 }, { t: Dh + 0.6, emo: "pleading", prop: "knife", to: 0 },
+      ], { facing: 1 });
+      actor(c, cam, out, GF, 0, [
+        [L2.a + 0.12 * D, 0.95, 3.3], [L2.a + 0.3 * D, 0.9, 2.2], [L2.a + 0.5 * D, 0.75, 1.0], [L2.a + D, A_GF[0], A_GF[2]],
+        [L5.a + 0.1, A_GF[0], A_GF[2]], [L5.a + 0.7, A_GF_BACK[0], A_GF_BACK[2]],
+      ], [
+        { t: 0, emo: "laugh" }, { t: L3.s, emo: "neutral" }, { t: G, emo: "angry", talk: true },
+        { t: L4.s + 0.9, emo: "angry", talk: true }, { t: J, emo: "shocked", prop: "chest" },
+        { t: N, emo: "cry", prop: "chest" }, { t: L6.s, emo: "shocked", prop: "chest" }, { t: Dh, emo: "cry", prop: "chest" },
+      ], { facing: -1, slash: ramp(c.t, L6.s + 0.15, L6.s + 0.35) });
+    },
+    kicks: (c) => [c.W(4, "ज्याकेट") + 0.1, c.W(5, "छुरी") + 0.25, c.L(6).s + 0.2],
+  },
+
+  // ================= 3. the arrest, the visa, the window pull-out to the skyline (L7-L9) =================
+  s3_arrest_pullout: {
+    set: "apt", light: "interior", label: "3 Arrest, 在留カード ECU, window drone pull-out", fog: [45, 720],
+    cam: R((c) => {
+      const L7 = c.L(7), L8 = c.L(8), L9 = c.L(9), P = c.W(7, "पक्राउ"), V = c.W(8, "भिसा");
+      const t0 = Math.max(V + 1.2, L9.a), up: V3 = [CARD[0], CARD[1] + 0.27, CARD[2] + 0.17];
+      return chain(
+        [
+          { t: L7.a, pos: [-0.2, 1.55, -1.3], look: [0.9, 1.4, 3.0], fov: 44 },
+          { t: P, pos: [1.15, 1.55, -1.55], look: [-0.1, 1.25, 0.95], fov: 42 },
+          { t: L8.s, pos: [0.95, 1.5, -1.25], look: [-0.15, 1.2, 0.85], fov: 40 },
+          { t: V - 0.1, pos: up, look: CARD, fov: 34 },
+          { t: V + 0.7, pos: [up[0], up[1] - 0.05, up[2] - 0.04], look: CARD, fov: 32 },
+        ],
+        windowDronePullout({ t0, t1: L9.n + 0.4, win: WIN, out: [0, -1], inside: 2.0, far: 30, rise: 12, lookIn: [-0.45, 1.2, 0.95] }),
+      );
+    }, D_IN),
+    dof: (c) => {
+      const V = c.W(8, "भिसा"), t0 = Math.max(V + 1.2, c.L(9).a);
+      return (8 + 6 * (1 - ramp(Math.abs(c.t - V - 0.3), 0.4, 0.8))) * (1 - ramp(c.t, t0 + 0.6, t0 + 1.4));
+    },
+    // the card lies face up for the ECU (text toward +z); from the window side it would read upside down: it is
+    // pocketed as evidence before the pull-out
+    props: (c) => ({ door: ramp(c.t, c.L(7).a + 0.15, c.L(7).a + 0.7), knife: 1, card: c.t < c.W(8, "भिसा") + 1.0 }),
+    cast: (c, cam, out) => {
+      const L7 = c.L(7), L8 = c.L(8), L9 = c.L(9), P = c.W(7, "पक्राउ"), V = c.W(8, "भिसा");
+      actor(c, cam, out, COP, 0, [[L7.a + 0.45, 0.95, 4.0], [L7.s + 1.3, 0.75, 1.5], [P - 0.1, 0.25, 1.05]], [
+        { t: 0, emo: "angry", prop: "handcuffs" }, { t: P, emo: "neutral", prop: "reach", to: 0.85 }, { t: L8.s, emo: "thinking", prop: "notebook" },
+        { t: L9.s, emo: "neutral", prop: "notebook" },
+      ], { facing: -1 });
+      actor(c, cam, out, MAN, 0, at(-0.55, 1.0), [
+        { t: 0, emo: "shocked" }, { t: L7.s + 1.0, emo: "pleading", look: 0.3 }, { t: P, emo: "cry", prop: "cuffs" },
+        { t: L8.s, emo: "shocked", prop: "cuffs" }, { t: V, emo: "cry", prop: "cuffs", headTilt: 0.08 }, { t: L9.s, emo: "cry", prop: "cuffs", headTilt: 0.1 },
+      ], { facing: 1 });
+      actor(c, cam, out, GF, 0, at(1.05, -0.65), [
+        { t: 0, emo: "cry", prop: "chest" }, { t: P, emo: "pleading", prop: "chest" }, { t: L8.s + 1.0, emo: "thinking" }, { t: L9.s, emo: "cry" },
+      ], { facing: -1, slash: 1 });
+    },
+    kicks: (c) => [c.W(7, "पक्राउ"), c.W(8, "भिसा")],
+  },
+
+  // ================= 5. the twist: 福岡地方検察庁, the 検事室 door, the 不起訴 stamp (L10) =================
+  s5_twist: {
+    set: "prosInt", light: "office", label: "5 NOV 16: through the 検事室 door, 不起訴 stamp ECU",
+    cam: R((c) => {
+      const L10 = c.L(10), N = c.W(10, "November"), A = c.W(10, "अचम्मको"), d = c.drop, n = L10.n;
+      return chain([
+        { t: L10.a, pos: [-5.4, 1.75, 4.85], look: [-3.3, 2.05, 3.12], fov: 44 },
+        { t: N + 0.9, pos: [-0.95, 1.62, 4.55], look: [-0.9, 1.5, 2.0], fov: 44 },
+        { t: Math.max(N + 1.6, A - 0.2), pos: [-0.85, 1.55, 2.4], look: [-0.2, 1.1, -1.2], fov: 44 },
+        { t: Math.max(N + 2.3, A + 0.8), pos: [-0.2, 1.45, 1.0], look: [0, 1.1, -1.4], fov: 40 },
+        { t: d - 0.35, pos: [0.05, 1.25, -0.12], look: [DOC[0], 0.8, DOC[2]], fov: 36 },
+        { t: d + 0.45, pos: [0.03, 1.12, -0.22], look: [DOC[0], 0.79, DOC[2]], fov: 34 },
+        { t: n + 0.4, pos: [0.4, 1.42, 0.6], look: [0, 0.95, -0.9], fov: 40 },
+      ]);
+    }, D_IN),
+    dof: (c) => 4 + 7 * ramp(c.t, c.W(10, "अचम्मको") - 0.8, c.W(10, "अचम्मको")),
+    props: (c) => {
+      const d = c.drop, t = c.t;
+      const lift = t < d - 0.12 ? 0.3 + 0.08 * ramp(t, d - 0.7, d - 0.12) : t < d ? 0.38 * (1 - ((t - (d - 0.12)) / 0.12) ** 2) : t < d + 0.4 ? 0 : 0.1 * ramp(t, d + 0.4, d + 0.75);
+      return { prosDoor: ramp(t, c.L(10).a + 0.25, c.L(10).a + 1.0), stamp: lift, stampX: 0.42 * ramp(t, d + 0.4, d + 0.8), mark: t >= d ? 1 : 0 };
+    },
+    cast: (c, cam, out) => {
+      const A = c.W(10, "अचम्मको"), d = c.drop;
+      perform(c, cam, out, PROS, ...P_PROS, [
+        { t: 0, emo: "thinking", prop: "file" }, { t: A, emo: "neutral", prop: "file" }, { t: d - 0.8, emo: "angry" }, { t: d + 0.4, emo: "smug" },
+      ], { mode: "sit", shadow: false });
     },
     kicks: (c) => [c.drop],
   },
-  // ===== L11 why? =====
-  man_question: {
-    set: "stage", light: "stage", label: "Why? (?)",
-    cam: hold([0.8, 1.6, 2.7], [0, 1.35, 0.2], { fov: 38, rate: 0.0025 }),
-    props: () => ({ gavel: 0, crack: 0, glow: 0 }),
+
+  // ================= 4. the police station: crane, orbit, his statement, the shrug (L11-L14) =================
+  s4_interro: {
+    set: "interro", light: "cold", label: "4 取調室: top-down crane, orbit, the statement",
+    cam: R((c) => {
+      const L11 = c.L(11), L12 = c.L(12), L13 = c.L(13), L14 = c.L(14);
+      return chain(
+        topDownCrane({ t0: L11.a, t1: L12.a + 0.4, center: [-0.45, 0, -0.45], high: 6.5, yaw: 0.4, eye: [0.85, 1.6, 2.1], settle: [-0.55, 1.15, -0.4], fov: 46 }),
+        smoothOrbit({ t0: L12.a + 1.0, t1: L13.s + 0.4, center: [-0.55, 1.15, -0.35], r: 2.45, r1: 1.9, a0: 0.45, a1: -0.05, h: 1.6, h1: 1.45, fov: 42 }),
+        [
+          { t: c.W(13, "छुरी") - 0.1, pos: [-0.35, 1.35, 1.15], look: [-1.0, 1.2, 0.05], fov: 38 },
+          { t: c.W(13, "मजाकमा"), pos: [0.25, 1.4, 0.95], look: [-0.4, 1.25, -0.4], fov: 40 },
+          { t: L14.s, pos: [0.15, 1.45, 1.3], look: [-0.95, 1.15, 0.05], fov: 40 },
+          { t: c.W(14, "झगडा"), pos: [-0.2, 1.3, 1.0], look: [-1.0, 1.15, 0.05], fov: 36 },
+          { t: L14.n + 0.4, pos: [0.6, 1.9, 1.9], look: [-0.6, 1.0, -0.3], fov: 44 },
+        ],
+      );
+    }, D_IN),
+    dof: (c) => 10 * ramp(c.t, c.L(12).a - 0.4, c.L(12).a + 0.4),
     cast: (c, cam, out) => {
-      put(c, cam, out, MAN, 0, 0.28, 0.2, { expr: "thinking", facing: -1, look: 0.4 });
-      card(c, out, "question", 0.55, 2.35, 0.25, 0.38, c.ls + 0.05);
-      card(c, out, "question", -0.5, 2.15, 0.15, 0.3, c.w("के"));
+      const L11 = c.L(11), L12 = c.L(12), L13 = c.L(13), L14 = c.L(14), K = c.W(11, "के"), J = c.W(13, "मजाकमा");
+      perform(c, cam, out, MAN, ...I_MAN, [
+        { t: 0, emo: "thinking" }, { t: K, emo: "shocked" }, { t: c.W(11, "यही"), emo: "thinking", look: 0.3 },
+        { t: L12.s, emo: "pleading" }, { t: L13.s, emo: "talk" }, { t: c.W(13, "छुरी"), emo: "smug" }, { t: J, emo: "laugh" },
+        { t: L14.s, emo: "smug" }, { t: c.W(14, "झगडा"), emo: "pleading" },
+      ], { mode: "sit", facing: 1, ownLines: [13], shadow: false });
+      perform(c, cam, out, COP, ...I_COP, [
+        { t: 0, emo: "neutral", prop: "notebook" }, { t: K, emo: "thinking", prop: "notebook" }, { t: L12.s, emo: "neutral", prop: "notebook" },
+        { t: L13.s + 1.0, emo: "thinking", prop: "notebook" }, { t: J, emo: "shocked", prop: "notebook" }, { t: L14.s + 0.8, emo: "angry", prop: "notebook" },
+      ], { facing: -1 });
+      if (c.t < L11.n) card(c, out, "question", -0.55, 2.3, 0.0, 0.34, K);
     },
   },
-  man_question_cu: {
-    set: "stage", light: "stage", label: "Watch till the end (यही)", dof: 14,
-    cam: hold([0.25, 1.62, 1.3], [0, 1.55, 0.2], { fov: 34, rate: 0.003, punch: (c) => c.ta, prate: 0.006 }),
-    props: () => ({ gavel: 0, crack: 0, glow: 0 }),
-    cast: (c, cam, out) => put(c, cam, out, MAN, 0, 0.28, 0.2, { expr: "determined", facing: 0 }),
-  },
-  // ===== L12-L14 police station interrogation =====
-  int_wide: {
-    set: "interro", light: "cold", label: "警察署 取調室 (wide)",
-    cam: hold([0.0, 1.9, 3.4], [-0.45, 1.0, -0.3], { fov: 48, rate: 0.0022 }),
+  s4_flashback: {
+    set: "apt", light: "interior", label: "4 Flashback: the knife 'joke'",
+    cam: R((c) => {
+      const a = c.W(13, "छुरी") - 0.3, b = c.W(13, "भनेको") + 0.4;
+      return [
+        { t: a, pos: [0.7, 0.8, -0.3], look: [-1.0, 1.35, 1.5], fov: 40, roll: 0.06 },
+        { t: b, pos: [0.38, 1.1, 0.4], look: [-0.9, 1.4, 1.5], fov: 36, roll: 0.03 },
+      ];
+    }, D_IN),
+    dof: 8,
+    props: () => ({ knife: 1, door: 0 }),
     cast: (c, cam, out) => {
-      put(c, cam, out, MAN, ...I_MAN, { expr: "worried", mode: "sit", facing: 1 }, [], false);
-      put(c, cam, out, DET, ...I_DET, { expr: "stern", facing: -1, prop: "notebook" });
+      const a = c.W(13, "छुरी");
+      perform(c, cam, out, MAN, ...A_COUNTER, [{ t: 0, emo: "laugh", prop: "knife", to: 0.75 }, { t: a + 0.9, emo: "smug", prop: "knife", to: 0.75, talk: true }], { facing: 1 });
+      perform(c, cam, out, GF, -0.3, 0, 2.0, [{ t: 0, emo: "angry" }, { t: a + 0.7, emo: "shocked", prop: "chest" }], { facing: -1 });
     },
   },
-  int_man_talk: {
-    set: "interro", light: "cold", label: "His statement", dof: 12,
-    cam: hold([-0.1, 1.4, 1.45], [I_MAN[0], 1.2, I_MAN[2]], { fov: 38, rate: 0.0025 }),
-    cast: (c, cam, out) => put(c, cam, out, MAN, ...I_MAN, { expr: talking(c, "worried"), mode: "sit", facing: 1 }, [], false),
-  },
-  apt_joke_memory: {
-    set: "apt", light: "interior", label: "Memory: knife as a 'joke' (छुरी)", dof: 8,
-    cam: hold([0.7, 0.8, -0.5], [A_COUNTER[0], 1.35, A_COUNTER[2]], { fov: 40, roll: 0.05, rate: 0.003 }),
-    cast: (c, cam, out) => put(c, cam, out, MAN, ...A_COUNTER, { expr: talking(c, "grin"), facing: 1, prop: ["knife", 0.75] }),
-  },
-  int_officer_notes: {
-    set: "interro", light: "cold", label: "Detective notes (मजाकमा)", dof: 12,
-    cam: hold([0.3, 1.6, 1.0], [I_DET[0], 1.42, I_DET[2]], { fov: 38, rate: 0.0025 }),
-    cast: (c, cam, out) => put(c, cam, out, DET, ...I_DET, { expr: "thinking", facing: -1, prop: "notebook" }),
-  },
-  int_man_shrug: {
-    set: "interro", light: "cold", label: "'It was a joke' (shrug)", dof: 10,
-    cam: hold([0.15, 1.45, 1.9], [I_MAN[0], 1.15, I_MAN[2]], { fov: 40, roll: 0.04, rate: 0.0025 }),
+
+  // ================= 5b. the decision on the evidence (L15) =================
+  s5_review: {
+    set: "prosInt", light: "office", label: "5 Prosecutor reviews the evidence -> 不起訴 notice ECU",
+    cam: R((c) => {
+      const L15 = c.L(15), M = c.W(15, "मुद्दा");
+      return chain(
+        smoothOrbit({ t0: L15.a, t1: M - 0.45, center: [0, 1.0, -1.1], r: 2.3, r1: 1.9, a0: 0.75, a1: -0.25, h: 1.65, h1: 1.5, fov: 42 }),
+        [
+          { t: M + 0.2, pos: [0.0, 1.2, -0.25], look: [DOC[0], DOC[1], DOC[2] - 0.03], fov: 34 },
+          { t: M + 1.4, pos: [0.0, 1.1, -0.33], look: [DOC[0], DOC[1], DOC[2] - 0.02], fov: 32 },
+          { t: L15.n + 0.4, pos: [0.25, 1.35, -0.02], look: [0, 0.85, -0.8], fov: 36 },
+        ],
+      );
+    }, D_IN),
+    dof: 10,
+    props: () => ({ stamp: null, mark: 1, prosDoor: 0 }),
     cast: (c, cam, out) => {
-      const [e, sw] = ex(c, "grin", [[c.w("झगडा"), "nervous"]]);
-      put(c, cam, out, MAN, ...I_MAN, { expr: e, mode: "sit", facing: 1, prop: "shrug" }, sw, false);
+      const L15 = c.L(15);
+      perform(c, cam, out, PROS, ...P_PROS, [
+        { t: 0, emo: "thinking", prop: "file" }, { t: c.W(15, "अवस्था"), emo: "neutral", prop: "notebook" },
+        { t: c.W(15, "प्रमाण"), emo: "thinking", prop: "file" }, { t: c.W(15, "मुद्दा"), emo: "neutral" }, { t: L15.e - 0.4, emo: "smug" },
+      ], { mode: "sit", shadow: false });
     },
   },
-  // ===== L15 decision on the evidence =====
-  pros_review: {
-    set: "prosInt", light: "office", label: "Prosecutor reviews evidence", dof: 10,
-    cam: hold([-0.9, 1.5, 0.95], [0, 1.15, -1.3], { fov: 40, rate: 0.0022 }),
-    props: () => ({ stamp: 0.5, mark: 1 }),
-    cast: (c, cam, out) => put(c, cam, out, PROS, ...P_PROS, { expr: "thinking", mode: "sit", prop: "file" }, [], false),
-  },
-  pros_doc_final: {
-    set: "prosInt", light: "office", label: "処分通知書 不起訴 (मुद्दा)", dof: 8,
-    cam: hold([0.03, 1.2, -0.28], [0, 0.78, -0.62], { fov: 38, rate: 0.003, punch: (c) => c.ta, prate: 0.005 }),
-    props: () => ({ stamp: null, mark: 1 }),
-  },
-  // ===== L16 warning: a "joke" is still a police case =====
-  street_night_patrol: {
-    set: "street", light: "night", label: "Night patrol",
-    cam: hold([2.8, 1.3, -2.0], [-1.5, 1.2, -16.0], { fov: 40, rate: 0.002 }),
-    props: (c) => ({ car: { x: -2.0, z: -34 + 3.2 * (c.t - c.ta), on: true } }),
-    cast: (c, cam, out) => { walker(c, cam, out, EXTRA[0], 5.4, SW, -20 + 1.0 * (c.t - c.ta), 0, 1); walker(c, cam, out, EXTRA[1], -5.5, SW, -6 - 1.0 * (c.t - c.ta), 0, -1); },
-  },
-  apt_warning: {
-    set: "apt", light: "interior", label: "Even as a joke (मजाक)", dof: 8,
-    cam: hold([0.8, 0.65, -0.35], [A_COUNTER[0], 1.35, A_COUNTER[2]], { fov: 38, roll: 0.06, rate: 0.004 }),
-    cast: (c, cam, out) => put(c, cam, out, MAN, ...A_COUNTER, { expr: "grin", facing: 1, prop: ["knife", smooth((c.t - c.ta) / 0.4)] }),
-    kicks: (c) => [c.la + 1.8],
-  },
-  street_arrest_again: {
-    set: "street", light: "night", label: "...and an arrest (पक्राउ)", dof: 10,
-    cam: hold([0.6, 1.55, -1.9], [-1.3, 1.35, -5.6], { fov: 38, roll: 0.05, rate: 0.003 }),
-    props: () => ({ car: CAR_PARK }),
-    cast: (c, cam, out) => arrest(c, cam, out, "scared"),
-  },
-  // ===== L17 calm down: think ten times =====
-  apt_calm: {
-    set: "apt", light: "interior", label: "Think ten times (×10)", dof: 8,
-    cam: hold([0.5, 1.2, 1.45], [-0.05, 0.75, -0.55], { fov: 40, rate: 0.0025 }),
+
+  // ================= 6. night street again: commuters, the car, an arrest (L16) =================
+  s6_street: {
+    set: "street", light: "night", label: "6 Night street: crowd, パトカー, arrest (speed lines)",
+    cam: R((c) => {
+      const L16 = c.L(16), S = c.W(16, "पक्राउ") - 0.5;
+      return [
+        { t: L16.a, pos: [-1.8, 6.5, 16], look: [0, 1.5, -25], fov: 46 },
+        { t: c.W(16, "मजाक"), pos: [-1.0, 3.2, 4.0], look: [1.2, 1.2, -16], fov: 44 },
+        { t: S, pos: [-0.6, 1.75, -1.8], look: [1.3, 1.25, -8.4], fov: 40 },
+        { t: L16.n + 0.4, pos: [-0.2, 1.62, -4.4], look: [0.8, 1.4, -8.2], fov: 36 },
+      ];
+    }, D_AIR),
+    dof: (c) => 9 * ramp(c.t, c.W(16, "पक्राउ") - 1.1, c.W(16, "पक्राउ") - 0.4),
+    props: (c) => ({ car: { x: CAR_X, z: arrive(c.t, c.L(16).a, c.W(16, "पक्राउ") - 0.5, -80, CAR_Z), on: true } }),
     cast: (c, cam, out) => {
-      const [e, sw] = ex(c, "worried", [[c.w("दश"), "thinking"]]);
-      put(c, cam, out, MAN, -0.05, 0.08, -0.55, { expr: e, mode: "sit", facing: 0 }, sw);
-      card(c, out, "ten", 0.4, 1.45, -0.45, 0.5, c.w("दश"));
+      const S = c.W(16, "पक्राउ") - 0.5, J = c.W(16, "मजाक");
+      perform(c, cam, out, MAN, 0.25, 0, -8.0, [
+        { t: 0, emo: "neutral", prop: "phone" }, { t: c.W(16, "केस"), emo: "talk", prop: "phone", talk: true }, { t: J, emo: "laugh", prop: "knife", to: 0.7 },
+        { t: S + 0.3, emo: "shocked", prop: "cuffs" }, { t: S + 1.6, emo: "cry", prop: "cuffs" },
+      ], { facing: 1 });
+      if (c.t >= S) actor(c, cam, out, COP, 0, [[S, 1.25, -9.3], [S + 0.6, 0.95, -8.55]], [{ t: S, emo: "angry", prop: "handcuffs" }, { t: S + 0.9, emo: "neutral", prop: "reach", to: 0.85 }], { facing: -1 });
     },
+    kicks: (c) => [c.W(16, "पक्राउ")],
   },
-  // ===== L18 what do you think? =====
-  pros_ext_comment: {
-    set: "prosExt", light: "day", label: "Your opinion? (Comment)",
-    cam: hold([1.9, 1.5, 7.6], [0.5, 2.1, -2.0], { fov: 44, rate: 0.0022 }),
+
+  // ================= 6b. the lesson, the window pull-out, the skyline through the CTA (L17-L19 + tail) =================
+  s6_closing: {
+    set: "apt", light: "interior", label: "6 Think x10 -> window pull-out to the skyline (CTA)", fog: [45, 780],
+    cam: R((c) => {
+      const L17 = c.L(17), L18 = c.L(18), L19 = c.L(19), T = c.W(17, "दश"), end = c.end;
+      const t1 = Math.min(end - 1.2, L19.s + 2.0), polar = (r: number, a: number, y: number): V3 => [WIN[0] + r * Math.sin(a), y, WIN[2] + r * Math.cos(a)];
+      return chain(
+        [
+          { t: L17.a, pos: [0.95, 1.55, 1.9], look: [-0.05, 0.85, -0.55], fov: 42 },
+          { t: T, pos: [0.55, 1.15, 0.55], look: [-0.05, 0.85, -0.55], fov: 38 },
+          { t: L18.a - 0.1, pos: [1.0, 1.35, -1.0], look: [-0.05, 0.9, -0.55], fov: 40 },
+        ],
+        windowDronePullout({ t0: L18.a + 0.5, t1, win: WIN, out: [0, -1], inside: 2.0, far: 34, rise: 14, lookIn: [-0.05, 0.95, -0.4] }),
+        [
+          { t: (t1 + end) / 2 + 0.3, pos: polar(44, Math.PI - 0.16, WIN[1] + 19), look: [WIN[0], WIN[1] + 4.2, WIN[2]], fov: 52 },
+          { t: end + 0.5, pos: polar(54, Math.PI - 0.36, WIN[1] + 24), look: [WIN[0], WIN[1] + 5.0, WIN[2]], fov: 52 },
+        ],
+      );
+    }, D_IN),
+    dof: (c) => 8 * (1 - ramp(c.t, c.L(18).a + 1.0, c.L(18).a + 2.0)),
+    props: () => ({ knife: 0, door: 0, card: false }),
     cast: (c, cam, out) => {
-      put(c, cam, out, MAN, 0.8, 0, 0.6, { expr: "thinking", facing: -1, look: 0.3 });
-      card(c, out, "comment", 1.35, 2.25, 0.7, 0.7, c.w("Comment"));
-    },
-  },
-  // ===== L19 outro: share / follow =====
-  day_outro: {
-    set: "street", light: "day", label: "Outro: everyone waves (@Dp Jung)",
-    cam: hold([0.0, 1.55, 7.6], [0, 1.25, -0.5], { fov: 40, rate: 0.0016 }),
-    cast: (c, cam, out) => {
-      const wv = (k: number) => Math.sin(c.t * 8 + k);
-      put(c, cam, out, COP, -1.08, 0, -0.1, { expr: "smile", wave: wv(0) });
-      put(c, cam, out, MAN, -0.36, 0, 0.15, { expr: "smile", wave: wv(1) });
-      put(c, cam, out, GF, 0.36, 0, 0.15, { expr: "smile", wave: wv(2) });
-      put(c, cam, out, PROS, 1.08, 0, -0.1, { expr: "smile_closed", wave: wv(3) });
+      const L18 = c.L(18), L19 = c.L(19), T = c.W(17, "दश");
+      perform(c, cam, out, MAN, -0.05, 0.08, -0.55, [
+        { t: 0, emo: "angry" }, { t: c.W(17, "हातमा"), emo: "pleading" }, { t: T, emo: "thinking" }, { t: c.W(17, "सोच्नुहोस्"), emo: "smug" },
+        { t: L18.s, emo: "thinking", look: 0.3 }, { t: c.W(18, "Comment"), emo: "talk", talk: true }, { t: L19.s, emo: "laugh", wave: true },
+      ], { mode: "sit", facing: 0, shadow: false });
+      if (c.t < L18.a) card(c, out, "ten", 0.5, 1.62, -0.9, 0.38, T);
     },
   },
 };
 export type ShotKey = keyof typeof SHOTS;
+
+/** V3 -> [x, z] for walk waypoints */
+function pick(p: V3): [number, number] { return [p[0], p[2]]; }

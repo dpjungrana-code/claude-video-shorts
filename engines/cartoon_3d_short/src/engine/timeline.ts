@@ -3,7 +3,12 @@
 // input props, so the picture, subtitles and mix all run on the same word timings (zero drift).
 import { useCurrentFrame, useVideoConfig } from "remotion";
 
-export type TLWord = { w: string; t0: number; t1: number; s: number };
+/** a spoken word: display text, onset / end (s), line index; hl = caption highlight (y = yellow key word, r = crimson twist word) */
+export type TLWord = { w: string; t0: number; t1: number; s: number; hl?: "y" | "r" };
+/** a motion-graphics accent synced to the voice / SFX (pipeline.py resolves `at` words into t):
+ *  date = slam-in date badge (text, sub), stamp = red 不起訴 slam + screen shake, speed = focus speed lines,
+ *  shake = screen micro-shake, pop = sticker card (text) */
+export type TLGfx = { kind: "date" | "stamp" | "speed" | "shake" | "pop"; t: number; dur?: number; text?: string; sub?: string; color?: string; amp?: number };
 export type TLLine = { i: number; text: string; t0: number; t1: number; f0: number; f1: number };
 export type TLShot = { id: number; key: string; loc: string; line: number; a: number; b: number; label: string };
 export type Timeline = {
@@ -14,8 +19,14 @@ export type Timeline = {
   flash: number[];
   /** crossfade length (frames) into a shot, by shot id */
   xfade: Record<string, number>;
+  /** motion-graphics accents (date badges, stamp slam, speed lines, shakes) */
+  gfx?: TLGfx[];
+  /** scenes written as data in project.json (a project's jsonscene.ts compiles them; keys override code scenes) */
+  scenes?: Record<string, unknown>;
   /** frames the QA contact sheet renders (one representative frame per shot); filled by calculateMetadata */
   qaFrames?: { id: number; key: string; frame: number; label: string }[];
+  /** QA stills per second of a shot (continuous scenes are long: several stills each); default 1 per 3.2 s */
+  qaEvery?: number;
   /** output frame rate when it differs from `fps` (FAST_MODE renders 24 fps): the story stays on the timeline's frames */
   renderFps?: number;
   /** QA: the composition is qaFrames.length frames long and output frame i shows qaFrames[i] (one still per shot,
@@ -28,10 +39,12 @@ export type Timeline = {
 export const PUNCT = "।,!?—.:;";
 /** 1-3 word caption chunks; break after punctuation and at line ends (same rule as the ASS subtitles of the Blender
  *  engine: audio_sub_composer.chunks) */
-export const chunks = (words: TLWord[], wmax = 3, maxChars = 18) => {
+export const chunks = (words: TLWord[], wmax = 3, maxChars = 16) => {
   const caps: TLWord[][] = [];
   let cur: TLWord[] = [];
   words.forEach((w, i) => {
+    // a highlighted key word opens its own chunk (it lands as the first, punchiest word on screen)
+    if (w.hl && cur.length >= 2) { caps.push(cur); cur = []; }
     cur.push(w);
     const L = cur.reduce((a, x) => a + x.w.length, 0);
     const nxtLine = i + 1 < words.length && words[i + 1].s !== w.s;

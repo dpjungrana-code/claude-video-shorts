@@ -1,11 +1,13 @@
 // The Fukuoka world (structure of upstream templates/bridge/world.ts, mromidev/claude-animated-shorts, MIT): one
-// scene holding the six sets; update(id, f) poses everything for shot `id` at frame f as a pure function of (id, f),
+// scene holding the four sets (built ONCE per browser tab); update(id, f) poses everything for shot `id` at frame f as a pure function of (id, f),
 // so any frame renders identically in any order (Remotion renders frames in parallel and out of order).
-//   camera     the shot's CamFn + 7-frame impact kicks
+//   camera     the scene's continuous rig (camera.ts spline + drift) + 7-frame impact kicks
 //   light      camera-relative key light frozen per shot (az/el of the light preset), two-tone uniforms, shadow fit
 //   sky / fog  untone()d on-screen targets per light
-//   sets       only the shot's set is visible; interior walls the lens is behind are hidden (cutaway)
-//   cast + fx  pooled canvas cards (cast.ts), contact blobs, effect cards
+//   sets       only the shot's set is visible; interior walls the lens is behind are hidden (cutaway); day / night
+//              dressing, instanced window grids + skyline beacons, the commuter crowd, the パトカー and its light bar,
+//              wall clocks (ticking second hands), doors, the knife, the 在留カード, the stamp
+//   cast + fx  pooled canvas cards (cast.ts; AI emotion sheets or drawn bean-heads), squash-and-stretch, blobs, fx
 import * as THREE from "three";
 import { TONE, CHAR, untone } from "../../../engines/cartoon_3d_short/src/engine/shade";
 import { LIGHTS, LOOK } from "../../../engines/cartoon_3d_short/src/engine/lights";
@@ -14,7 +16,8 @@ import { Pool, Actor, Fx, Stage, CamInfo, FPS } from "../../../engines/cartoon_3
 import { Timeline } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import type { Posed, WorldLike } from "../../../engines/cartoon_3d_short/src/engine/Short";
 import { buildSets, SetHandles, SetName, ORIGIN, V3 } from "./sets";
-import { SHOTS, ShotDef, makeCtx, Cam } from "./shots";
+import { ShotDef, makeCtx, Cam } from "./shots";
+import { shotDef } from "./jsonscene";
 
 const KICK = [1, -0.8, 0.6, -0.45, 0.3, -0.18, 0.08];
 
@@ -30,6 +33,7 @@ export class FukuokaWorld implements WorldLike {
   private sky: THREE.Mesh; private skyMat: THREE.ShaderMaterial;
   private fog = new THREE.Fog("#2a2a62", 18, 140);
   private sunCache = new Map<number, THREE.Vector3>();
+  private crowdNight = new THREE.Color(0.5, 0.5, 0.72); private crowdDay = new THREE.Color(0.96, 0.96, 0.96);
   private frustum = new THREE.Frustum(); private m4 = new THREE.Matrix4(); private sph = new THREE.Sphere(); private v = new THREE.Vector3();
 
   constructor(tl: Timeline) {
@@ -58,10 +62,14 @@ export class FukuokaWorld implements WorldLike {
   }
 
   private def(id: number): ShotDef {
-    const s = this.tl.shots[id], d = s && SHOTS[s.key];
+    const s = this.tl.shots[id], d = s && shotDef(this.tl, s.key);
     if (!d) throw new Error(`shot ${id}: unknown key ${s?.key}`);
     return d;
   }
+  /** shot def by id (scripts/check-shots.ts) */
+  shotDef(id: number) { return this.def(id); }
+  /** the sets (scripts/check-shots.ts reads the obstacles) */
+  get handles() { return this.sets; }
   /** camera of shot id at frame f, set-local, kicks included */
   camAt(id: number, f: number): Cam {
     const d = this.def(id), c = makeCtx(this.tl, id, f), cam = d.cam(c);
@@ -123,7 +131,7 @@ export class FukuokaWorld implements WorldLike {
     const e = K.sky.e.map((deg) => THREE.MathUtils.degToRad(deg));
     su.e.value.set(e[1], e[2], e[3], e[4]);
     this.sky.position.copy(cam.position);
-    untone(L.fog, this.fog.color); this.fog.near = L.fogNear; this.fog.far = L.fogFar;
+    untone(L.fog, this.fog.color); this.fog.near = d.fog?.[0] ?? L.fogNear; this.fog.far = d.fog?.[1] ?? L.fogFar;
     scene.fog = this.fog; scene.background = null;
     // ---- sets: visibility, cutaway walls, day/night dressing ----
     const S = this.sets;
@@ -132,27 +140,37 @@ export class FukuokaWorld implements WorldLike {
     const night = d.light === "night";
     for (const o of S.nightOnly) o.visible = night;
     for (const o of S.dayOnly) o.visible = !night;
+    // lit windows: every light but the daylight ones (the apartment is always at night outside)
+    const lit = d.light !== "day" && d.light !== "golden" && d.light !== "office";
+    for (const gr of S.grids) gr.setNight(lit);
+    S.cities[d.set]?.update(c.t, lit);
     // ---- props ----
     const P = d.props?.(c) ?? {};
-    S.car.visible = !!P.car;
-    if (P.car) {
-      S.car.position.set(P.car.x, 0, P.car.z); S.car.rotation.y = P.car.yaw ?? 0;
-      const ph = Math.floor(f / 4) % 2, on = P.car.on;
-      S.carBar.forEach((m, i) => { m.visible = on && (i === ph || !night); });
-      S.carHalo.forEach((h, i) => { h.visible = on && night && i === ph; });
-    }
+    const car = S.car.group;
+    car.visible = d.set === "street" && !!P.car;
+    if (P.car) { car.position.set(P.car.x, 0, P.car.z); car.rotation.y = P.car.yaw ?? 0; }
+    S.car.update(f, !!P.car?.on, night);
     S.aptDoor.rotation.y = 1.7 * (P.door ?? 0);
-    S.gavel.rotation.z = -0.95 * (P.gavel ?? 0);
-    (S.cardCrack.material as THREE.MeshBasicMaterial).opacity = P.crack ?? 0;
-    S.cardCrack.visible = (P.crack ?? 0) > 0.01;
-    S.cardCrack.scale.setScalar(0.7 + 0.3 * (P.crack ?? 0));
-    (S.cardGlow.material as THREE.MeshBasicMaterial).opacity = P.glow ?? 0;
-    S.cardGlow.visible = (P.glow ?? 0) > 0.01;
+    S.prosDoor.rotation.y = -1.55 * (P.prosDoor ?? 0);
+    const kl = P.knife ?? 0;
+    S.knife3d.visible = kl < 0.98; S.knife3d.position.y = 1.12 + 0.55 * kl * kl;
+    S.card3d.visible = P.card !== false;
     S.stamp3d.visible = P.stamp !== null && P.stamp !== undefined;
-    S.stamp3d.position.y = 0.79 + (P.stamp ?? 0);
+    S.stamp3d.position.set(P.stampX ?? 0, 0.79 + (P.stamp ?? 0), -0.6);
     S.stampMark.visible = (P.mark ?? 0) > 0;
+    // wall clocks: the second hand ticks once a second, minute / hour hands sweep (time of day h0 + story time)
+    for (const k of S.clocks) {
+      if (k.set !== d.set) continue;
+      const secs = k.h0 * 3600 + c.t, tick = Math.floor(secs);
+      k.sec.rotation.z = -(tick % 60) / 60 * Math.PI * 2;
+      k.min.rotation.z = -((secs / 60) % 60) / 60 * Math.PI * 2;
+      k.hour.rotation.z = -((secs / 3600) % 12) / 12 * Math.PI * 2;
+    }
     // ---- cast + effects ----
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    // commuters (street only): instanced billboards, dimmed into the night grade (they are unlit)
+    S.crowd.mesh.visible = S.crowd.blobs.visible = d.set === "street";
+    if (d.set === "street") S.crowd.update(c.t, camLocal, right, night ? this.crowdNight : this.crowdDay);
     const info: CamInfo = { pos: camLocal, right, sun: sunDir, light: d.light };
     const st: Stage = { places: [], fx: [] };
     d.cast?.(c, info, st);
@@ -167,7 +185,7 @@ export class FukuokaWorld implements WorldLike {
       a.mesh.visible = true;
       a.mesh.position.set(wx, wy, wz);
       a.mesh.rotation.set(0, p.yaw ?? Math.atan2(cam.position.x - wx, cam.position.z - wz), p.roll ?? 0);
-      a.mesh.scale.set(p.mirror ? -s2 : s2, s2, s2);
+      a.mesh.scale.set((p.mirror ? -s2 : s2) * (p.sx ?? 1), s2 * (p.sy ?? 1), s2);
       a.mesh.castShadow = L.actorShadow;
       used.push(a);
     }
@@ -192,8 +210,9 @@ export class FukuokaWorld implements WorldLike {
     for (const a of used) a.bind();
     for (const e3 of fused) e3.bind();
     const fp = d.focus?.(c);
+    const dof = typeof d.dof === "function" ? d.dof(c) : d.dof ?? 0;
     return {
-      focus, light: d.light, cInf: d.dof ?? 0,
+      focus, light: d.light, cInf: dof,
       focusPt: fp ? new THREE.Vector3(...(fp as V3)).add(O) : undefined,
       // interiors: no concave (crease) lines on the small furniture, the reports' indoor setting
       ink: indoor ? { concaveGain: 0 } : undefined,

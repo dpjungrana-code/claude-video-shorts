@@ -5,6 +5,8 @@
 // Every pixel-sized parameter is specified at 1080x1920 and scaled with the output size, so --scale 0.5 QA stills and
 // the 1080x1920 final match. Place changes crossfade by stacking a second canvas for the fade frames.
 // Generic: a project supplies a `Film` (world factory + layers + flash); overlays (subtitles, watermark, CTA) sit on top.
+// Motion graphics (date badges, the stamp slam, speed lines) sit between the picture and the captions; stamp / shake
+// accents shake the picture only (captions and the watermark stay steady), zoomed 4 % so no edge ever shows.
 import React, { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { AbsoluteFill, useVideoConfig } from "remotion";
@@ -18,6 +20,7 @@ import { GradeEffect, GRADES, gradeFor } from "./grade";
 import { LightName } from "./lights";
 import { Timeline, useStoryFrame } from "./timeline";
 import { Subtitles, Watermark, CTA } from "./Overlay";
+import { Motion, shakeAt } from "./Motion";
 
 /** what a project's world returns after posing a frame */
 export type Posed = { focus: THREE.Vector3; light: LightName; cInf: number; focusPt?: THREE.Vector3; ink?: InkOptions };
@@ -101,10 +104,14 @@ export const Short: React.FC<{ film: Film }> = ({ film }) => {
   const f = useStoryFrame(film.tl);
   const flash = film.flashAt(f);
   const overlays = film.tl.post?.overlays !== false;
+  const [sx, sy] = shakeAt(film.tl, f / film.tl.fps), k = film.tl.width / 1080, shaking = sx !== 0 || sy !== 0;
   return (
     <AbsoluteFill style={{ background: film.background }}>
-      {film.layersAt(f).map((l, i) => <ShotView key={i ? "over" : "base"} id={l.id} film={film} alpha={l.alpha} />)}
+      <AbsoluteFill style={shaking ? { transform: `translate(${sx * k}px, ${sy * k}px) scale(1.04)` } : undefined}>
+        {film.layersAt(f).map((l, i) => <ShotView key={i ? "over" : "base"} id={l.id} film={film} alpha={l.alpha} />)}
+      </AbsoluteFill>
       {flash > 0 && <AbsoluteFill style={{ background: "#ffffff", opacity: flash }} />}
+      {overlays && <Motion tl={film.tl} />}
       {overlays && <Subtitles tl={film.tl} />}
       {overlays && <CTA tl={film.tl} />}
       {overlays && <Watermark tl={film.tl} />}

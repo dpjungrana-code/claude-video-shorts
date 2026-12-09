@@ -1,7 +1,7 @@
 {
  "title": "फुकुओका केस — छुरी देखाएर धम्की, तर मुद्दा नै चलेन!",
  "channel": "@Dp Jung",
- "note": "2.5D cartoon version of the Fukuoka 不起訴 case (engine: engines/cartoon_3d_short, after mromidev/claude-animated-shorts). Voice: custom_voiceover.mp4a, Whisper-DP aligned; shots cut on spoken words.",
+ "note": "2.5D cartoon version of the Fukuoka 不起訴 case (engine: engines/cartoon_3d_short, after mromidev/claude-animated-shorts), choreographed as six CONTINUOUS-CAMERA scenes (the camera never stops: crane, doorway fly-through, orbit, ECU swoop, window drone pull-out). A line's `shots` starts a scene (optionally on a spoken word via `at`); lines without `shots` continue it. `hl` = caption highlight words (y yellow / r crimson), `gfx` = motion-graphics cues (date / stamp / speed / shake / pop). Voice: custom_voiceover.m4a (~109.9 s), Whisper-DP aligned.",
  "engine": "cartoon_3d_short",
  "composition": "DpjFukuoka25D",
  "media_dir": "dpjung_fukuoka_case",
@@ -13,7 +13,7 @@
   "max": 90
  },
  "genre": "suspense_thriller",
- "tail": 1.6,
+ "tail": 2.2,
  "drop_line": 10,
  "hook_flash": true,
  "voice": {
@@ -29,18 +29,31 @@
    "text": "प्रेमिकालाई छुरी देखाएर धम्की दिने एक नेपाली पुरुष फुकुओकामा पक्राउ परे — तर अन्तिममा जे भयो, तपाईंले सोच्नै सक्नुहुन्न!",
    "shots": [
     {
-     "key": "hook_street_wide",
+     "key": "s1_street_arrival",
      "loc": "street_night"
+    }
+   ],
+   "hl": {
+    "r": [
+     "पक्राउ"
+    ],
+    "y": [
+     "छुरी",
+     "अन्तिममा"
+    ]
+   },
+   "gfx": [
+    {
+     "kind": "shake",
+     "at": "पक्राउ",
+     "amp": 12
     },
     {
-     "key": "hook_cuffs_cu",
-     "loc": "street_night",
-     "at": "पक्राउ"
-    },
-    {
-     "key": "hook_question",
-     "loc": "street_night",
-     "at": "तर"
+     "kind": "pop",
+     "at": "तर",
+     "text": "?",
+     "color": "#FF3B30",
+     "dur": 2.0
     }
    ],
    "sfx": [
@@ -60,14 +73,23 @@
    "text": "घटना November 1 को हो — फुकुओकामा बस्ने ३२ वर्षीय नेपाली पुरुष, कम्पनीमा काम गर्छन्।",
    "shots": [
     {
-     "key": "day_nov1_banner",
-     "loc": "street_day",
-     "xfade": 8
-    },
+     "key": "s1_commute",
+     "loc": "street_day"
+    }
+   ],
+   "hl": {
+    "y": [
+     "November",
+     "३२"
+    ]
+   },
+   "gfx": [
     {
-     "key": "day_man_walk",
-     "loc": "street_day",
-     "at": "फुकुओकामा"
+     "kind": "date",
+     "at": "November",
+     "text": "NOV 1",
+     "sub": "11月1日",
+     "dur": 2.6
     }
    ]
   },
@@ -75,12 +97,22 @@
    "text": "त्यस दिन उनकी ३४ वर्षीया नेपाली प्रेमिका उनको घर आएकी थिइन्।",
    "shots": [
     {
-     "key": "apt_door_arrive",
+     "key": "s2_apartment",
      "loc": "room",
-     "xfade": 6
+     "xfade": 8
     }
    ],
+   "hl": {
+    "y": [
+     "प्रेमिका"
+    ]
+   },
    "sfx": [
+    {
+     "kind": "cam_whoosh",
+     "at": 0.1,
+     "gain": 0.3
+    },
     {
      "kind": "door_knock",
      "at": 0.25,
@@ -90,29 +122,27 @@
   },
   {
    "text": "सानो कुरामा दुई जनाबीच झगडा सुरु भयो।",
-   "shots": [
-    {
-     "key": "apt_argue_wide",
-     "loc": "room"
-    },
-    {
-     "key": "apt_argue_ots",
-     "loc": "room",
-     "at": "झगडा"
-    }
-   ]
+   "hl": {
+    "r": [
+     "झगडा"
+    ]
+   }
   },
   {
    "text": "झगडा चर्किंदै गयो — अनि उनले प्रेमिकाको ज्याकेट समाते...",
-   "shots": [
+   "hl": {
+    "r": [
+     "ज्याकेट"
+    ],
+    "y": [
+     "चर्किंदै"
+    ]
+   },
+   "gfx": [
     {
-     "key": "apt_escalate",
-     "loc": "room"
-    },
-    {
-     "key": "apt_grab",
-     "loc": "room",
-     "at": "ज्याकेट"
+     "kind": "shake",
+     "at": "ज्याकेट",
+     "amp": 10
     }
    ],
    "sfx": [
@@ -128,15 +158,22 @@
   },
   {
    "text": "...र भान्साको छुरी देखाउँदै नराम्रो धम्की दिए!",
-   "shots": [
+   "hl": {
+    "r": [
+     "छुरी",
+     "धम्की"
+    ]
+   },
+   "gfx": [
     {
-     "key": "apt_knife_low",
-     "loc": "room"
+     "kind": "speed",
+     "at": "छुरी",
+     "dur": 0.9
     },
     {
-     "key": "apt_gf_scared",
-     "loc": "room",
-     "at": "नराम्रो"
+     "kind": "shake",
+     "at": "नराम्रो",
+     "amp": 12
     }
    ],
    "sfx": [
@@ -154,17 +191,12 @@
   },
   {
    "text": "छुरी ज्याकेटमा मात्र लाग्यो — धन्य, महिलालाई चोट भने लागेन।",
-   "shots": [
-    {
-     "key": "apt_slash_cu",
-     "loc": "room"
-    },
-    {
-     "key": "apt_relief",
-     "loc": "room",
-     "at": "धन्य"
-    }
-   ],
+   "hl": {
+    "y": [
+     "धन्य",
+     "चोट"
+    ]
+   },
    "sfx": [
     {
      "kind": "check",
@@ -177,53 +209,69 @@
    "text": "प्रहरी आयो, उनी पक्राउ परे — धम्की दिएको र छुरी देखाएको आरोपमा।",
    "shots": [
     {
-     "key": "street_police_arrive",
-     "loc": "street_night"
-    },
+     "key": "s3_arrest_pullout",
+     "loc": "room",
+     "xfade": 8
+    }
+   ],
+   "hl": {
+    "r": [
+     "पक्राउ"
+    ],
+    "y": [
+     "प्रहरी"
+    ]
+   },
+   "gfx": [
     {
-     "key": "street_arrest",
-     "loc": "street_night",
-     "at": "पक्राउ"
+     "kind": "shake",
+     "at": "पक्राउ",
+     "amp": 14
     }
    ],
    "sfx": [
     {
      "kind": "siren_jp",
      "at": 0.0,
-     "gain": 0.65
-    },
-    {
-     "kind": "car_engine",
-     "at": 0.2,
-     "gain": 0.4
+     "gain": 0.6
     },
     {
      "kind": "door_slam",
-     "at": 2.2,
-     "gain": 0.72
+     "at": 0.5,
+     "gain": 0.6
+    },
+    {
+     "kind": "footstep",
+     "at": 0.9,
+     "repeat": 3,
+     "every": 0.45,
+     "gain": 0.35
     }
    ]
   },
   {
    "text": "जापानमा यस्तो केस भनेको सजाय मात्र होइन, भिसा नै खतरामा पर्ने कुरा हो।",
-   "shots": [
+   "hl": {
+    "r": [
+     "भिसा",
+     "खतरामा"
+    ]
+   },
+   "gfx": [
     {
-     "key": "stage_gavel",
-     "loc": "stage",
-     "xfade": 8
+     "kind": "speed",
+     "at": "भिसा",
+     "dur": 0.8
     },
     {
-     "key": "stage_card",
-     "loc": "stage",
-     "at": "भिसा"
+     "kind": "pop",
+     "at": "भिसा",
+     "text": "VISA?",
+     "color": "#FF3B30",
+     "dur": 1.8
     }
    ],
    "sfx": [
-    {
-     "kind": "gavel_slam",
-     "at": 1.45,
-     "gain": 0.85
-    },
     {
      "kind": "stinger",
      "at": 1.5,
@@ -233,11 +281,21 @@
   },
   {
    "text": "सबैले सोचे — अब उनको जापान बसाइ सकियो।",
-   "shots": [
+   "hl": {
+    "y": [
+     "सकियो"
+    ]
+   },
+   "sfx": [
     {
-     "key": "stage_man_alone",
-     "loc": "stage",
-     "xfade": 8
+     "kind": "riser",
+     "at": 0.1,
+     "gain": 0.35
+    },
+    {
+     "kind": "cam_whoosh",
+     "at": 0.4,
+     "gain": 0.3
     }
    ]
   },
@@ -245,26 +303,45 @@
    "text": "तर November 16 मा अभियोजन कार्यालयले अचम्मको निर्णय गर्‍यो — मुद्दा नै नचलाउने!",
    "shots": [
     {
-     "key": "pros_ext",
-     "loc": "street_day",
+     "key": "s5_twist",
+     "loc": "prosecutor",
      "xfade": 8
+    }
+   ],
+   "hl": {
+    "y": [
+     "November",
+     "अचम्मको"
+    ],
+    "r": [
+     "नचलाउने"
+    ]
+   },
+   "gfx": [
+    {
+     "kind": "date",
+     "at": "November",
+     "text": "NOV 16",
+     "sub": "11月16日",
+     "dur": 2.6
     },
     {
-     "key": "pros_decide",
-     "loc": "prosecutor",
-     "at": "अचम्मको"
-    },
-    {
-     "key": "pros_stamp",
-     "loc": "prosecutor",
-     "at": "@drop"
+     "kind": "stamp",
+     "at": "@drop",
+     "text": "不起訴",
+     "dur": 2.6
     }
    ],
    "sfx": [
     {
+     "kind": "cam_whoosh",
+     "at": 0.15,
+     "gain": 0.3
+    },
+    {
      "kind": "paper_flip",
-     "at": 0.25,
-     "gain": 0.55
+     "at": 1.2,
+     "gain": 0.5
     }
    ]
   },
@@ -272,13 +349,24 @@
    "text": "किन? के भएको थियो त्यस्तो? — यही हो अन्तिमसम्म हेर्नुपर्ने कुरा।",
    "shots": [
     {
-     "key": "man_question",
-     "loc": "stage"
-    },
+     "key": "s4_interro",
+     "loc": "interrogation",
+     "xfade": 8
+    }
+   ],
+   "hl": {
+    "y": [
+     "किन",
+     "अन्तिमसम्म"
+    ]
+   },
+   "gfx": [
     {
-     "key": "man_question_cu",
-     "loc": "stage",
-     "at": "यही"
+     "kind": "pop",
+     "at": "किन",
+     "text": "?",
+     "color": "#FFD60A",
+     "dur": 1.6
     }
    ],
    "sfx": [
@@ -291,34 +379,36 @@
   },
   {
    "text": "पक्राउपछि उनले प्रहरीलाई आफैं भनेका थिए —",
-   "shots": [
-    {
-     "key": "int_wide",
-     "loc": "interrogation",
-     "xfade": 8
-    }
-   ]
+   "hl": {
+    "y": [
+     "आफैं"
+    ]
+   }
   },
   {
    "text": "\"सानो कुरामा झगडा भयो; उनलाई चुप गराउन मैले छुरी हातमा लिएर मजाकमा त्यसो भनेको थिएँ।\"",
    "shots": [
     {
-     "key": "int_man_talk",
-     "loc": "interrogation"
-    },
-    {
-     "key": "apt_joke_memory",
+     "key": "s4_flashback",
      "loc": "room",
      "at": "छुरी",
      "xfade": 6
     },
     {
-     "key": "int_officer_notes",
+     "key": "s4_interro",
      "loc": "interrogation",
-     "at": "मजाकमा",
+     "at": "भनेको",
      "xfade": 6
     }
    ],
+   "hl": {
+    "r": [
+     "छुरी"
+    ],
+    "y": [
+     "मजाकमा"
+    ]
+   },
    "sfx": [
     {
      "kind": "pen_write",
@@ -329,27 +419,29 @@
   },
   {
    "text": "हो — उनको भनाइमा यो सब मजाक थियो, झगडा रोक्नलाई गरेको!",
-   "shots": [
-    {
-     "key": "int_man_shrug",
-     "loc": "interrogation"
-    }
-   ]
+   "hl": {
+    "y": [
+     "मजाक"
+    ]
+   }
   },
   {
    "text": "अभियोजन कार्यालयले पनि घटनापछिको अवस्था र प्रमाण हेरेर मुद्दा नचलाउने निर्णय गर्‍यो।",
    "shots": [
     {
-     "key": "pros_review",
+     "key": "s5_review",
      "loc": "prosecutor",
      "xfade": 8
-    },
-    {
-     "key": "pros_doc_final",
-     "loc": "prosecutor",
-     "at": "मुद्दा"
     }
    ],
+   "hl": {
+    "y": [
+     "प्रमाण"
+    ],
+    "r": [
+     "नचलाउने"
+    ]
+   },
    "sfx": [
     {
      "kind": "paper_flip",
@@ -362,31 +454,47 @@
    "text": "तर आजकाल यस्तै साना झगडाका घटना केस बनेर आइरहेका छन् — मजाक नै भए पनि छुरी देखाउने बित्तिकै प्रहरी केस बन्छ, मान्छे पक्राउ पर्छ।",
    "shots": [
     {
-     "key": "street_night_patrol",
+     "key": "s6_street",
      "loc": "street_night",
      "xfade": 8
+    }
+   ],
+   "hl": {
+    "y": [
+     "मजाक"
+    ],
+    "r": [
+     "छुरी",
+     "पक्राउ"
+    ]
+   },
+   "gfx": [
+    {
+     "kind": "speed",
+     "at": "पक्राउ",
+     "dur": 0.9
     },
     {
-     "key": "apt_warning",
-     "loc": "room",
-     "at": "मजाक"
-    },
-    {
-     "key": "street_arrest_again",
-     "loc": "street_night",
-     "at": "पक्राउ"
+     "kind": "shake",
+     "at": "पक्राउ",
+     "amp": 12
     }
    ],
    "sfx": [
     {
-     "kind": "knife_shing",
-     "at": 1.8,
-     "gain": 0.72
+     "kind": "siren_jp",
+     "at": 0.2,
+     "gain": 0.5
     },
     {
-     "kind": "siren_jp",
-     "at": 3.4,
-     "gain": 0.45
+     "kind": "car_engine",
+     "at": 0.5,
+     "gain": 0.4
+    },
+    {
+     "kind": "knife_shing",
+     "at": 1.8,
+     "gain": 0.6
     }
    ]
   },
@@ -394,11 +502,16 @@
    "text": "त्यसैले रिस उठेको बेला हातमा केही उठाउनु अघि दश पटक सोच्नुहोस्।",
    "shots": [
     {
-     "key": "apt_calm",
+     "key": "s6_closing",
      "loc": "room",
      "xfade": 8
     }
    ],
+   "hl": {
+    "y": [
+     "दश"
+    ]
+   },
    "sfx": [
     {
      "kind": "resolve_chord",
@@ -409,23 +522,41 @@
   },
   {
    "text": "तपाईंलाई के लाग्छ — मजाकमा गरेको भनेर मुद्दा नचल्नु ठिक हो कि होइन? Comment मा लेख्नुहोस्!",
-   "shots": [
+   "hl": {
+    "y": [
+     "Comment"
+    ]
+   },
+   "gfx": [
     {
-     "key": "pros_ext_comment",
-     "loc": "street_day",
-     "xfade": 8
+     "kind": "pop",
+     "at": "Comment",
+     "text": "COMMENT",
+     "color": "#FFD60A",
+     "dur": 1.8
+    }
+   ],
+   "sfx": [
+    {
+     "kind": "riser",
+     "at": 0.4,
+     "gain": 0.3
+    },
+    {
+     "kind": "cam_whoosh",
+     "at": 0.8,
+     "gain": 0.28
     }
    ]
   },
   {
    "text": "यस्ता घटना नदोहोरिऊन् भनेर यो भिडियो साथीहरूलाई share गर्नुहोस् — यस्तै जानकारीका लागि follow गर्न नबिर्सिनुहोस्।",
-   "shots": [
-    {
-     "key": "day_outro",
-     "loc": "street_day",
-     "xfade": 8
-    }
-   ],
+   "hl": {
+    "y": [
+     "share",
+     "follow"
+    ]
+   },
    "sfx": [
     {
      "kind": "bell_chime",
@@ -434,5 +565,6 @@
     }
    ]
   }
- ]
+ ],
+ "qa_every": 3.2
 }

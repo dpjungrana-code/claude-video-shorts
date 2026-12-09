@@ -103,6 +103,8 @@ export class Fx {
 export type Place = {
   key: string; draw: (p: Pen) => void; x: number; y: number; z: number;
   scale?: number; mirror?: boolean; yaw?: number; roll?: number; size?: [number, number, number];
+  /** squash-and-stretch on top of scale (emote.ts bodyScale): applied to the mesh, the drawing is not redrawn */
+  sx?: number; sy?: number;
 };
 /** an effect card: billboard (default) or flat on the ground; `screen` = always faces the camera fully (text cards) */
 export type FxPlace = { key: string; cw: number; ch: number; draw: (p: Pen) => void; x: number; y: number; z: number; w: number; h: number; flat?: boolean; rot?: number; soft?: boolean };
@@ -112,7 +114,7 @@ export type CamInfo = { pos: THREE.Vector3; right: THREE.Vector3; sun: THREE.Vec
 export const hh = (i: number, s = 0) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
 export const q = (v: number, n = 120) => Math.round(v * n) / n;
 /** drawing resolution by distance: [canvas w, h, scale from the 600 x 1000 design]; sized for a 1080 x 1920 final */
-const tier = (d: number): [number, number, number] =>
+export const tier = (d: number): [number, number, number] =>
   d < 2.4 ? [1800, 3000, 3.0] : d < 5 ? [1080, 1800, 1.8] : d < 12 ? [600, 1000, 1.0] : [300, 500, 0.5];
 
 /** canvas angle the key light comes FROM on an upright card facing the camera, in 45-degree steps (small cache) */
@@ -146,7 +148,9 @@ export const lidAt = (t: number, i: number, swaps: number[] = []) => {
 };
 const fkey = (o: object) => JSON.stringify(o, (_k, v) => (typeof v === "number" ? q(v) : v));
 
-export type Who = { i: number; o: Outfit; okey: string };
+/** a cast member: seed index, drawn outfit, pool key, and the emotion-sheet file names to look for in public/cast
+ *  (first match wins, e.g. ["officer", "police"]); no sheet -> the drawn bean-head */
+export type Who = { i: number; o: Outfit; okey: string; sheet?: string[] };
 /** one character drawing in the 600 x 1000 design space, sized by distance, lit from the scene's key light */
 export const person = (cam: CamInfo, who: Who, x: number, y: number, z: number, view: { side: boolean; mirror: boolean }, fo: FrontOpts, so: SideOpts = {}, scale = 1): Place => {
   const d = cam.pos.distanceTo(new THREE.Vector3(x, y + 1.2 * scale, z)) / scale;

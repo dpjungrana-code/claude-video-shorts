@@ -237,4 +237,30 @@ export const stoneClad = () => ctex("jp_stoneclad", 1024, 1024, (g, r) => {
   for (let y = 0; y < 1024; y += 170) for (let x = 0; x < 1024; x += 340) { g.fillStyle = jit(r, "#d8ccb6", 0.06, 4, 0.15); g.fillRect(x + 4, y + 4, 332, 162); g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(x + 4, y + 4, 332, 6); }
   blotches(g, r, 1024, 1024, 14, "90,80,60", "255,250,240", 0.1);
 });
+// ---------------- continuous-camera upgrade: building exterior, blinds, book spines ----------------
+/** beige mansion exterior tiles (small 45 x 95 mm tiles in courses, per-tile jitter) */
+export const aptTile = () => ctex("jp_apttile", 1024, 1024, (g, r) => {
+  g.fillStyle = "#a99a86"; g.fillRect(0, 0, 1024, 1024);
+  for (let y = 0; y < 1024; y += 32) for (let x = (y / 32) % 2 ? -32 : 0; x < 1024; x += 64) { g.fillStyle = jit(r, "#cdbfa8", 0.07, 4, 0.12); g.fillRect(x + 2, y + 2, 60, 28); }
+  blotches(g, r, 1024, 1024, 18, "80,70,60", "255,250,240", 0.09);
+});
+/** horizontal office blinds over a dark night window */
+export const blinds = () => ctex("jp_blinds", 512, 512, (g, r) => {
+  g.fillStyle = "#1b2238"; g.fillRect(0, 0, 512, 512);
+  for (let y = 0; y < 512; y += 22) { g.fillStyle = jit(r, "#d9dde2", 0.05, 2, 0.05); g.fillRect(0, y, 512, 15); g.fillStyle = "rgba(0,0,0,0.25)"; g.fillRect(0, y + 13, 512, 2); }
+  g.fillStyle = "#8d949c"; g.fillRect(120, 0, 4, 512); g.fillRect(390, 0, 4, 512);
+});
+/** a shelf of book spines (varied colours, heights, a few lying flat) */
+export const books = () => ctex("jp_books", 1024, 256, (g, r) => {
+  g.fillStyle = "#3e2817"; g.fillRect(0, 0, 1024, 256);
+  let x = 6;
+  const cols = ["#2f5f9a", "#c8473f", "#e8c46a", "#2f7a4f", "#7a2a8c", "#e9e4d8", "#1d1d28", "#d98a3a"];
+  while (x < 1010) {
+    const w = U(r, 16, 38), h = U(r, 150, 236);
+    g.fillStyle = jit(r, cols[Math.floor(r() * cols.length)], 0.1, 6, 0.15); g.fillRect(x, 250 - h, w, h);
+    g.fillStyle = "rgba(255,255,255,0.35)"; g.fillRect(x + 3, 250 - h + 18, w - 6, 5); g.fillRect(x + 3, 250 - h + 30, w - 6, 3);
+    x += w + U(r, 0, 3);
+    if (r() < 0.06) x += U(r, 30, 60);
+  }
+});
 export { rep };
