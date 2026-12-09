@@ -27,13 +27,20 @@ export type Beat = {
   prop?: HeldKind | "cuffs" | "file" | "shrug" | "chest" | "bag" | null; to?: number; ease?: number;
   /** talk = mouth flaps on this beat even if it is not the character's own line */ talk?: boolean;
   look?: number; headTilt?: number; facing?: -1 | 0 | 1; wave?: boolean;
+  /** turn toward this set-local point [x, z] (a talk partner, the door) while standing */ faceTo?: [number, number];
 };
-export type Acting = { expr: Expr; prop: Prop; swaps: number[]; since: number; beat: Beat; look?: number; headTilt?: number; facing?: -1 | 0 | 1; wave?: number; emo: Emo; fxT: number };
+export type Acting = { expr: Expr; prop: Prop; swaps: number[]; since: number; beat: Beat; look?: number; headTilt?: number; facing?: -1 | 0 | 1; wave?: number; emo: Emo; fxT: number;
+  /** the previous beat's emotion (brows / lids blend from it) and the character's mouth is on the voice this frame */
+  prev: Emo; talking: boolean };
 
 const smooth = (x: number) => { const u = Math.max(0, Math.min(1, x)); return u * u * (3 - 2 * u); };
 /** mouth open on this frame? (flaps ~5 Hz while a word of `lines` is being spoken) */
 export const speaking = (tl: Timeline, t: number, lines: number[] | null) =>
   tl.words.some((w) => (!lines || lines.includes(w.s)) && t >= w.t0 && t < w.t1 - 0.04) && Math.floor(t * 30 / 3) % 2 === 0;
+
+/** a word of `lines` (null = any line) is being spoken at t: the lip-sync envelope then drives the mouth */
+export const onVoice = (tl: Timeline, t: number, lines: number[] | null) =>
+  tl.words.some((w) => (!lines || lines.includes(w.s)) && t >= w.t0 - 0.03 && t < w.t1);
 
 /** the acting state at time t from a beat list (sorted or not) */
 export const act = (beats: Beat[], t: number, o: { tl?: Timeline; ownLines?: number[] } = {}): Acting => {
@@ -43,6 +50,7 @@ export const act = (beats: Beat[], t: number, o: { tl?: Timeline; ownLines?: num
   const b = bs[i] ?? { t: 0, emo: "neutral" as Emo };
   const since = t - (b.t - LEAD);
   const talkNow = (b.talk || (o.ownLines && o.tl)) && o.tl ? speaking(o.tl, t, b.talk ? null : o.ownLines ?? null) : false;
+  const talking = (b.talk || (o.ownLines && o.tl)) && o.tl ? onVoice(o.tl, t, b.talk ? null : o.ownLines ?? null) : false;
   const base = FACE_OF[b.emo];
   const expr: Expr = talkNow && b.emo !== "cry" && b.emo !== "laugh" && b.emo !== "shocked" ? OPEN[b.emo] ?? base : base;
   let prop: Prop = null;
@@ -55,7 +63,7 @@ export const act = (beats: Beat[], t: number, o: { tl?: Timeline; ownLines?: num
     prop = [kind, kind === "notebook" ? (t * 1.3) % 1 : k] as Prop;
   }
   return {
-    expr, prop, since, beat: b, emo: b.emo, swaps: bs.slice(1).map((x) => x.t), look: b.look, headTilt: b.headTilt, facing: b.facing,
+    expr, prop, since, beat: b, emo: b.emo, prev: (bs[i - 1] ?? b).emo, talking: !!talking, swaps: bs.slice(1).map((x) => x.t), look: b.look, headTilt: b.headTilt, facing: b.facing,
     wave: b.wave ? Math.sin(t * 8) : undefined,
     fxT: Math.floor(t * 8) / 8, // face effects at 8 fps: each step is one canvas, reused by every tab frame in it
   };

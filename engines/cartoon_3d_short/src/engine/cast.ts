@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { Pen, bodyFront, bodySide, fxShadow, fxContact, Outfit, Expr, FrontOpts, SideOpts } from "./toon";
 import { LightName, LIGHTS } from "./lights";
 import { NOINK } from "./ink";
+import type { Look } from "./rig";
 import { cardShade, blobMaterial, CARD_K } from "./cardshade";
 
 export const FPS = 30;
@@ -18,6 +19,7 @@ export const smooth = (x: number) => { const u = clamp01(x); return u * u * (3 -
 // ---------------- canvas pool ----------------
 type Entry = { cv: HTMLCanvasElement; tex: THREE.CanvasTexture; w: number; h: number };
 export type Req = { key: string; w: number; h: number; k: number; draw: (p: Pen) => void; tex?: THREE.CanvasTexture };
+const FREE_BYTES = 48 << 20; // spare pooled canvases kept per pool
 const makeEntry = (w: number, h: number): Entry => {
   const cv = document.createElement("canvas");
   cv.width = w; cv.height = h;
@@ -52,6 +54,13 @@ export class Pool {
       for (const r of rs) r.tex = e.tex;
     }
     this.reqs = [];
+    // living rigs re-key every frame and QA hops between shots (every tier size): keep only a small, recent spare
+    // set and give the rest back (canvas backing store + GPU texture), so tabs never grow without bound
+    let bytes = 0;
+    for (let i = this.free.length - 1; i >= 0; i--) {
+      const e = this.free[i]; bytes += e.w * e.h * 4;
+      if (bytes > FREE_BYTES) { e.tex.dispose(); e.cv.width = e.cv.height = 0; this.free.splice(i, 1); }
+    }
   }
 }
 
@@ -108,14 +117,21 @@ export type Place = {
 };
 /** an effect card: billboard (default) or flat on the ground; `screen` = always faces the camera fully (text cards) */
 export type FxPlace = { key: string; cw: number; ch: number; draw: (p: Pen) => void; x: number; y: number; z: number; w: number; h: number; flat?: boolean; rot?: number; soft?: boolean };
-export type Stage = { places: Place[]; fx: FxPlace[] };
+/** a real 3D arm from a card's shoulder (design units on the card) to a set-local hand point holding a 3D prop */
+export type Link = { place: Place; from: [number, number]; to: [number, number, number]; sleeve: string; cuff: string; skin: string };
+export type Stage = { places: Place[]; fx: FxPlace[]; links?: Link[] };
 export type CamInfo = { pos: THREE.Vector3; right: THREE.Vector3; sun: THREE.Vector3; light: LightName };
 
 export const hh = (i: number, s = 0) => { const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453; return v - Math.floor(v); };
 export const q = (v: number, n = 120) => Math.round(v * n) / n;
 /** drawing resolution by distance: [canvas w, h, scale from the 600 x 1000 design]; sized for a 1080 x 1920 final */
-export const tier = (d: number): [number, number, number] =>
-  d < 2.4 ? [1800, 3000, 3.0] : d < 5 ? [1080, 1800, 1.8] : d < 12 ? [600, 1000, 1.0] : [300, 500, 0.5];
+const TIERS: [number, number, number][] = [[1800, 3000, 3.0], [1080, 1800, 1.8], [600, 1000, 1.0], [300, 500, 0.5]];
+/** output resolution / 1920 (FAST_MODE renders 1280 high): card canvases shrink with it, so every frame uploads less */
+export const RES = { k: 1 };
+export const tier = (d: number): [number, number, number] => {
+  const [w, h, s] = TIERS[d < 2.4 ? 0 : d < 5 ? 1 : d < 12 ? 2 : 3], k = Math.max(0.5, Math.min(1, RES.k));
+  return k === 1 ? [w, h, s] : [Math.round(w * k / 6) * 6, Math.round(h * k / 10) * 10, s * Math.round(w * k / 6) * 6 / w];
+};
 
 /** canvas angle the key light comes FROM on an upright card facing the camera, in 45-degree steps (small cache) */
 export const light2D = (cam: CamInfo, mirror: boolean) => {
@@ -133,16 +149,16 @@ export const viewOf = (cam: CamInfo, x: number, z: number, dx: number, dz: numbe
 /** reference expression and action changes land 0-3 f before the word onset */
 export const LEAD = 2 / FPS;
 const LID = [0.5, 1, 1, 0.5];
-/** eyelid 0 open .. 1 shut: blinks every 0.5-2.3 s, 4 frames half / shut / shut / half, plus a blink across every
+/** eyelid 0 open .. 1 shut: blinks every 2.5-4.5 s (per-character phase, never in unison), 4 frames half / shut / shut / half, plus a blink across every
  *  expression swap listed in `swaps` (seconds) so the shut frames hide the swap */
 export const lidAt = (t: number, i: number, swaps: number[] = []) => {
   const f = Math.round(t * FPS);
   for (const ts of swaps) { const k = f - Math.round((ts - LEAD) * FPS) + 1; if (k >= 0 && k < 4) return LID[k]; }
-  let s = Math.round(-60 * hh(i, 9));
+  let s = Math.round(-135 * hh(i, 9));
   for (let n = 0; s <= f && n < 400; n++) {
     const k = f - s;
     if (k >= 0 && k < 4) return LID[k];
-    s += Math.round(15 + 54 * hh(i * 31 + n, 13));
+    s += Math.round(75 + 60 * hh(i * 31 + n, 13));
   }
   return 0;
 };
@@ -150,7 +166,7 @@ const fkey = (o: object) => JSON.stringify(o, (_k, v) => (typeof v === "number" 
 
 /** a cast member: seed index, drawn outfit, pool key, and the emotion-sheet file names to look for in public/cast
  *  (first match wins, e.g. ["officer", "police"]); no sheet -> the drawn bean-head */
-export type Who = { i: number; o: Outfit; okey: string; sheet?: string[] };
+export type Who = { i: number; o: Outfit; okey: string; sheet?: string[]; look?: Look; scale?: number };
 /** one character drawing in the 600 x 1000 design space, sized by distance, lit from the scene's key light */
 export const person = (cam: CamInfo, who: Who, x: number, y: number, z: number, view: { side: boolean; mirror: boolean }, fo: FrontOpts, so: SideOpts = {}, scale = 1): Place => {
   const d = cam.pos.distanceTo(new THREE.Vector3(x, y + 1.2 * scale, z)) / scale;

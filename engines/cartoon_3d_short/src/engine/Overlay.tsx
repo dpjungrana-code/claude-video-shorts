@@ -1,8 +1,10 @@
 // Burned-in overlays for @Dp Jung shorts.
-//   Captions   punchy centre-third Nepali captions: 1-3 words at a time, Noto Sans Devanagari Black (ExtraBold / Bold
-//              fallback) with a thick dark outline and a drop shadow, centred at ~65 % of the height (62-68 %: clear of
-//              the YouTube / TikTok bottom UI), spring pop-in on every chunk, the spoken word pops again, key words in
-//              yellow #FFD60A and twist words in crimson #FF3B30. Timed from the Whisper-aligned words (same as the mix).
+//   Captions   punchy Nepali captions: 1-3 words at a time, Noto Sans Devanagari Black (ExtraBold / Bold fallback) with a
+//              thick dark outline and a drop shadow, centred at ~70 % of the height (68-72 %: just below the characters'
+//              mouths / chins in close-ups, never over a face, still clear of the YouTube / TikTok bottom UI), spring
+//              pop-in on every chunk, the spoken word pops again, key words in yellow #FFD60A and twist words in crimson
+//              #FF3B30. Every chunk is timed from its words' own Whisper start / end (pipeline.py anchor_words): it
+//              appears on its first word and leaves 0.4 s after its last word, never stretched across a pause.
 //   Watermark  the subtle "@Dp Jung" bottom-right.
 //   CTA        the closing "@Dp Jung" call to action: a card that springs in on the last line, then a centre-screen
 //              animated finale (bouncing letters, pulsing Follow pill, shimmer, wiggling bell) that keeps moving to
@@ -16,6 +18,8 @@ const INK = "#0e0a12", YELLOW = "#FFD60A", RED = "#FF3B30";
 const FORBIDDEN = /surakshit/i;
 /** captions appear a hair before the word onset (reading lead), never after it */
 const CAP_LEAD = 0.06;
+/** caption centre line (fraction of the frame height) */
+const CAP_Y = 0.7;
 
 /** text with a thick outside outline + drop shadow: a stroke layer under a clean fill layer (identical layout) */
 const Outlined: React.FC<{ parts: { text: string; color: string; scale?: number }[]; size: number; stroke: number; family: string; weight?: number; shadow?: number; style?: React.CSSProperties }> =
@@ -52,7 +56,7 @@ export const Subtitles: React.FC<{ tl: Timeline }> = ({ tl }) => {
   const sc = 0.55 + 0.45 * sp, s = tl.width / 1080, H = tl.height;
   const key = cur.some((w) => w.hl);
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", paddingTop: 0.615 * H, paddingLeft: 56 * s, paddingRight: 56 * s }}>
+    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", paddingTop: CAP_Y * H - (key ? 72 : 64) * s, paddingLeft: 56 * s, paddingRight: 56 * s }}>
       <div style={{ transform: `scale(${sc}) rotate(${key ? (1 - sp) * -4 : 0}deg)`, transformOrigin: "50% 60%" }}>
         <Outlined parts={parts} size={(key ? 118 : 104) * s} stroke={22 * s} weight={900} shadow={9 * s} family={DEV_STACK} />
       </div>

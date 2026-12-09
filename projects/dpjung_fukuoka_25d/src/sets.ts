@@ -24,6 +24,7 @@ import { City, WindowGrid } from "../../../engines/cartoon_3d_short/src/engine/w
 import { buildPatrolCar, PatrolCar } from "../../../engines/cartoon_3d_short/src/engine/patrolcar";
 import { signTex, signAR, SignName } from "./signs";
 import * as P from "./paintjp";
+import { L_CROWD } from "./castlooks";
 
 export type SetName = "street" | "apt" | "prosInt" | "interro";
 export type V3 = [number, number, number];
@@ -227,7 +228,7 @@ function buildStreet(g: THREE.Group, h: SetHandles) {
     ...sidewalkAgents({ x0: -6.2, x1: -4.5, z0: -60, z1: 22, y: 0.141, n: 30, seed: 7 }),
     { x: 6.1, z: -0.6, y: 0.141, stand: true, variant: 2 }, { x: 5.9, z: -3.4, y: 0.141, stand: true, variant: 4 },
     { x: -5.9, z: 5.4, y: 0.141, stand: true, variant: 1 }, { x: -6.0, z: -17.5, y: 0.141, stand: true, variant: 5 },
-  ]);
+  ], L_CROWD);
   // the patrol car パトカー (posed per shot)
   h.car = buildPatrolCar({ door: signTex("carDoor"), rear: signTex("carRear") });
   g.add(h.car.group);
@@ -490,12 +491,13 @@ function buildProsInt(g: THREE.Group, h: SetHandles) {
   wallSign(g, "certificate", 0.55, V(X1 - 0.012, 1.7, 0.35), -Math.PI / 2);
   clock(g, h, "prosInt", V(0.9, 2.35, Z1 - 0.012), Math.PI, 0.34, 10.2);
   wallSign(g, "cal16", 0.42, V(1.8, 1.55, Z1 - 0.012), Math.PI);
-  // the decision document + the red stamp imprint + the nameplate + the 3D stamp
+  // the decision document (on the prosecutor's side of the desk, within his reach) + the red stamp imprint + the
+  // nameplate + the 3D stamp (held by his 3D arm in world.ts)
   b.build(g);
   const doc = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.4), unlit("docFace", () => ({ map: signTex("document"), color: new THREE.Color(0.97, 0.97, 0.97) })));
-  doc.rotation.x = -Math.PI / 2; doc.position.set(0, 0.782, -0.62); doc.userData.sign = true; g.add(doc);
+  doc.rotation.x = -Math.PI / 2; doc.position.set(0, 0.782, -0.9); doc.userData.sign = true; g.add(doc);
   const mark = new THREE.Mesh(new THREE.PlaneGeometry(0.24, 0.12), new THREE.MeshBasicMaterial({ map: signTex("fukisoStamp"), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
-  mark.rotation.set(-Math.PI / 2, 0, 0.08); mark.position.set(0.0, 0.784, -0.6); mark.layers.set(NOINK); mark.userData.sign = true; g.add(mark);
+  mark.rotation.set(-Math.PI / 2, 0, 0.08); mark.position.set(0.0, 0.784, -0.88); mark.layers.set(NOINK); mark.userData.sign = true; g.add(mark);
   const plate = new THREE.Group(), pb = new Batch();
   pb.add(new THREE.BoxGeometry(0.38, 0.12, 0.04), M.woodDark()); pb.build(plate);
   plate.add(signPlane(signTex("kenji"), 0.36, 0.1125, V(0, 0, 0.0205), 0, 1.0));
@@ -504,7 +506,7 @@ function buildProsInt(g: THREE.Group, h: SetHandles) {
   stb.add(new THREE.CylinderGeometry(0.035, 0.045, 0.16, 16).translate(0, 0.14, 0), lam("stampHandle", () => ({ color: "#6a4a32" })));
   stb.add(new THREE.SphereGeometry(0.05, 16, 12).translate(0, 0.24, 0), lam("stampHandle", () => ({ color: "#6a4a32" })));
   stb.add(new THREE.BoxGeometry(0.25, 0.05, 0.13).translate(0, 0.04, 0), lam("stampBase", () => ({ color: "#c62f2f" })));
-  stb.build(stamp); stamp.position.set(0, 0.79, -0.6); stamp.rotation.y = 0.08; g.add(stamp);
+  stb.build(stamp); stamp.position.set(0.3, 0.79, -0.98); stamp.rotation.y = 0.08; g.add(stamp);
   h.stamp3d = stamp; h.stampMark = mark;
   // ---- the door (opens IN, posed per shot) and the corridor of 福岡地方検察庁 outside ----
   const c = new Batch();

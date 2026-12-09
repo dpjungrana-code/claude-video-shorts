@@ -21,6 +21,10 @@ export type Timeline = {
   xfade: Record<string, number>;
   /** motion-graphics accents (date badges, stamp slam, speed lines, shakes) */
   gfx?: TLGfx[];
+  /** lip-sync: normalised 0..1 voice loudness per timeline frame (pipeline.py: RMS of the voiceover, build/lipsync.json) */
+  lip?: number[];
+  /** opt-in: draw characters from static 3x2 AI emotion sheets (public/cast) instead of the articulated rig */
+  staticCast?: boolean;
   /** scenes written as data in project.json (a project's jsonscene.ts compiles them; keys override code scenes) */
   scenes?: Record<string, unknown>;
   /** frames the QA contact sheet renders (one representative frame per shot); filled by calculateMetadata */
@@ -37,12 +41,22 @@ export type Timeline = {
 };
 
 export const PUNCT = "।,!?—.:;";
+/** strip punctuation for word matching */
+const bare = (s: string) => s.replace(/[।,!?—.:;"'“”‘’()…\-]/g, "");
+
 /** 1-3 word caption chunks; break after punctuation and at line ends (same rule as the ASS subtitles of the Blender
  *  engine: audio_sub_composer.chunks) */
 export const chunks = (words: TLWord[], wmax = 3, maxChars = 16) => {
   const caps: TLWord[][] = [];
   let cur: TLWord[] = [];
   words.forEach((w, i) => {
+    // a punctuation-only token ("—") never flashes alone: it rides on the chunk before it
+    if (!bare(w.w).trim()) {
+      const tgt = cur.length ? cur : caps[caps.length - 1];
+      if (tgt && tgt.length) { const l = tgt[tgt.length - 1]; tgt[tgt.length - 1] = { ...l, w: l.w + " " + w.w.trim() }; }
+      if (cur.length && i + 1 < words.length && words[i + 1].s !== w.s) { caps.push(cur); cur = []; }
+      return;
+    }
     // a highlighted key word opens its own chunk (it lands as the first, punchiest word on screen)
     if (w.hl && cur.length >= 2) { caps.push(cur); cur = []; }
     cur.push(w);
@@ -55,8 +69,6 @@ export const chunks = (words: TLWord[], wmax = 3, maxChars = 16) => {
   return caps;
 };
 
-/** strip punctuation for word matching */
-const bare = (s: string) => s.replace(/[।,!?—.:;"'“”‘’()…\-]/g, "");
 /** time (s) of the first word of line `li` that starts with `sub` (nth match); falls back to a fraction of the line */
 export const wordTime = (tl: Timeline, li: number, sub: string, nth = 0, edge: "t0" | "t1" = "t0") => {
   const ws = tl.words.filter((w) => w.s === li);
@@ -76,4 +88,14 @@ export const storyFrame = (f: number, tl: Timeline, outFps: number) => {
 export const useStoryFrame = (tl: Timeline) => {
   const f = useCurrentFrame(), { fps } = useVideoConfig();
   return storyFrame(f, tl, fps);
+};
+
+/** voice loudness 0..1 at time t: the pipeline's RMS envelope when present, else a syllable-rate envelope built from
+ *  the word timings (text-length estimates / old timelines), so mouths always move on the words */
+export const lipAt = (tl: Timeline, t: number) => {
+  if (tl.lip && tl.lip.length) return tl.lip[Math.max(0, Math.min(tl.lip.length - 1, Math.round(t * tl.fps)))] ?? 0;
+  const w = tl.words.find((x) => t >= x.t0 && t < x.t1);
+  if (!w) return 0;
+  const n = Math.max(1, Math.round(bare(w.w).length / 2.6)), u = (t - w.t0) / Math.max(0.05, w.t1 - w.t0);
+  return 0.3 + 0.65 * Math.abs(Math.sin(Math.PI * n * u));
 };

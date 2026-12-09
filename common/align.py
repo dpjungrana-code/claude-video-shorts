@@ -139,7 +139,7 @@ def align_whisper_to_lines(whisper_words, lines):
     """Align Whisper [(t0, t1, text), ...] monotonically onto exact `lines` via Needleman-Wunsch DP.
 
     Returns:
-      words_out: [dict(w=exact_script_word, t0=float, t1=float, s=line_idx), ...]
+      words_out: [dict(w=exact_script_word, t0=float, t1=float, s=line_idx, c=match_similarity_or_0), ...]
       spans:     [(line_t0, line_t1), ...] of length len(lines)
       stats:     dict(matched=int, total=int, match_ratio=float, whisper_words=int)
     """
@@ -210,6 +210,7 @@ def align_whisper_to_lines(whisper_words, lines):
 
     # Backtrack matched spans for each script token index 0..M-1
     assigned = [None] * M
+    conf = [0.0] * M          # match similarity per script word (0 = interpolated, not heard by Whisper)
     matched = 0
     ci, cj = M, K
     while ci > 0 or cj > 0:
@@ -218,11 +219,13 @@ def align_whisper_to_lines(whisper_words, lines):
             sim = word_similarity(s_raw[ci - 1], w_raw[cj - 1])
             if sim >= 0.35:
                 assigned[ci - 1] = (ww[cj - 1][0], ww[cj - 1][1])
+                conf[ci - 1] = sim
                 matched += 1
         elif op == "12_w":
             sim = word_similarity(s_raw[ci - 1], w_raw[cj - 2] + w_raw[cj - 1])
             if sim >= 0.35:
                 assigned[ci - 1] = (ww[cj - 2][0], ww[cj - 1][1])
+                conf[ci - 1] = sim
                 matched += 1
         elif op == "21_s":
             sim = word_similarity(s_raw[ci - 2] + s_raw[ci - 1], w_raw[cj - 1])
@@ -232,6 +235,7 @@ def align_whisper_to_lines(whisper_words, lines):
                 mid = a0 + (b0 - a0) * (w1 / max(1.0, w1 + w2))
                 assigned[ci - 2] = (a0, mid)
                 assigned[ci - 1] = (mid, b0)
+                conf[ci - 2] = conf[ci - 1] = sim * 0.8     # split by length: a weaker anchor
                 matched += 2
         ci, cj = pi, pj
 
@@ -271,9 +275,9 @@ def align_whisper_to_lines(whisper_words, lines):
         cur_t = b
         parts = raw_w.split()
         if len(parts) == 1:
-            raw_words_out.append(dict(w=parts[0], t0=round(a, 3), t1=round(b, 3), s=li))
+            raw_words_out.append(dict(w=parts[0], t0=round(a, 3), t1=round(b, 3), s=li, c=round(conf[k], 3)))
         else:
-            raw_words_out.append(dict(w=parts[0], t0=round(a, 3), t1=round(b, 3), s=li))
+            raw_words_out.append(dict(w=parts[0], t0=round(a, 3), t1=round(b, 3), s=li, c=round(conf[k], 3)))
             for extra in parts[1:]:
                 raw_words_out.append(dict(w=extra, t0=round(b, 3), t1=round(b + 0.04, 3), s=li))
 

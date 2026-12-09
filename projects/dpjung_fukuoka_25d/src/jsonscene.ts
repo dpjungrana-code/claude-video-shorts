@@ -15,7 +15,8 @@
 //   ecu      { at, prop, dir?, dist?, hold? }  (push in on `prop` around `at`, hold, then the path goes on)
 //   pullout  { from, to, win, out: [x, z], inside?, far?, rise?, lookIn? }
 // Cast: [{ who: "man" | "gf" | "cop" | "pros", at: [x, y, z], walk?: [[anchor, x, z], ...], mode?, facing?,
-//          own_lines?, slash?, beats: [[anchor, emo, prop?, amount?], ...] }]
+//          face_to?: [x, z] (turn toward a partner), seat?: m (sit height), own_lines?, slash?,
+//          beats: [[anchor, emo, prop?, amount?], ...] }]   walkers face the way they walk; legs cycle on the distance
 // Props: { door?, prosDoor?, knife?, stamp?, mark?: [[anchor, value], ...] (eased between), card?: bool,
 //          car?: { x, z: [[anchor, z], ...], on? } }
 import { rig, chain, Key, topDownCrane, doorwayFlythrough, smoothOrbit, windowDronePullout } from "../../../engines/cartoon_3d_short/src/engine/camera";
@@ -24,12 +25,13 @@ import { perform } from "../../../engines/cartoon_3d_short/src/engine/perform";
 import { smooth } from "../../../engines/cartoon_3d_short/src/engine/cast";
 import type { Timeline } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import type { LightName } from "../../../engines/cartoon_3d_short/src/engine/lights";
-import { SHOTS, ShotDef, Ctx, Props, CAST } from "./shots";
+import { SHOTS, ShotDef, Ctx, Props, CAST, walkAt, Way } from "./shots";
 import type { SetName, V3 } from "./sets";
 
 type A = string | number;
 type Cam = { move: string; [k: string]: unknown };
-type CastJ = { who: string; at: V3; walk?: [A, number, number][]; mode?: "stand" | "sit"; facing?: -1 | 0 | 1; own_lines?: number[]; slash?: number; beats: [A, Emo, string?, number?][] };
+type CastJ = { who: string; at: V3; walk?: [A, number, number][]; mode?: "stand" | "sit"; facing?: -1 | 0 | 1; face_to?: [number, number]; seat?: number;
+  own_lines?: number[]; slash?: number; beats: [A, Emo, string?, number?][] };
 export type SceneJSON = {
   set: SetName; light: LightName; label?: string; fog?: [number, number]; dof?: number;
   camera: Cam[]; cast?: CastJ[];
@@ -91,7 +93,7 @@ export const compileScene = (key: string, j: SceneJSON): ShotDef => ({
   dof: j.dof ?? 8,
   props: (c) => {
     const P = j.props ?? {}, out: Props = {};
-    for (const k of ["door", "prosDoor", "knife", "stamp", "mark", "stampX"] as const) if (P[k] !== undefined) (out as Record<string, number>)[k] = ease(c, P[k] as [A, number][]);
+    for (const k of ["door", "prosDoor", "knife", "stamp", "mark", "stampX", "stampZ"] as const) if (P[k] !== undefined) (out as Record<string, number>)[k] = ease(c, P[k] as [A, number][]);
     if (P.card !== undefined) out.card = !!P.card;
     const car = P.car as { x: number; z: [A, number][]; on?: boolean } | undefined;
     if (car) out.car = { x: car.x, z: ease(c, car.z), on: car.on !== false };
@@ -102,16 +104,14 @@ export const compileScene = (key: string, j: SceneJSON): ShotDef => ({
       const who = CAST[WHO[p.who.toLowerCase()]];
       if (!who) throw new Error(`scene ${key}: unknown cast member "${p.who}" (man, gf, cop, pros)`);
       const beats: Beat[] = p.beats.map(([a, emo, prop, to]) => ({ t: anchor(c, a), emo, prop: (prop || null) as HeldKind | null, to, talk: emo === "talk" || undefined }));
-      let [x, y, z] = p.at;
+      let [x, y, z] = p.at, vel: [number, number] | undefined, dist = 0;
       if (p.walk?.length) {
-        const w = p.walk.map(([a, wx, wz]) => [anchor(c, a), wx, wz] as [number, number, number]).sort((u, v) => u[0] - v[0]);
-        if (c.t >= w[0][0]) {
-          let i = 0; while (i + 1 < w.length && c.t >= w[i + 1][0]) i++;
-          const nx = w[Math.min(i + 1, w.length - 1)], u = i + 1 < w.length ? smooth((c.t - w[i][0]) / Math.max(1e-3, nx[0] - w[i][0])) : 0;
-          x = w[i][1] + (nx[1] - w[i][1]) * u; z = w[i][2] + (nx[2] - w[i][2]) * u;
-        }
+        // the rig walks on the real path: velocity -> facing, distance -> planted-foot walk cycle
+        const w = p.walk.map(([a, wx, wz]) => [anchor(c, a), wx, wz] as Way).sort((u, v) => u[0] - v[0]);
+        const q = walkAt(c.t, [[w[0][0], p.at[0], p.at[2]] as Way, ...w].sort((u, v) => u[0] - v[0]));
+        x = q.x; z = q.z; vel = q.moving ? [q.vx, q.vz] : undefined; dist = q.dist;
       }
-      perform(c, cam, out, who, x, y, z, beats, { mode: p.mode, facing: p.facing, ownLines: p.own_lines, slash: p.slash, shadow: p.mode !== "sit" });
+      perform(c, cam, out, who, x, y, z, beats, { mode: p.mode, facing: p.facing, faceTo: p.face_to, seat: p.seat, vel, dist, ownLines: p.own_lines, slash: p.slash, shadow: p.mode !== "sit" });
     }
   },
 });

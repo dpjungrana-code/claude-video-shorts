@@ -4,7 +4,9 @@
 // time, handheld / drone micro-drift) anchored on SPOKEN WORDS of any line (W / L below), so the same choreography
 // fits the estimated timeline and the Whisper-aligned voice. Inside a scene the acting changes per beat (engine
 // emote.ts: emotion, pose, hand-held prop every ~1.5-3 s, blink + squash-and-stretch on each switch), drawn by
-// engine perform.ts from the AI emotion sheets in public/cast when present, else as the upgraded bean-heads.
+// engine perform.ts as articulated living CharacterRig characters (rig.ts): real walk cycles from the distance walked,
+// facing from movement / the talk partner, lip-sync from the voice envelope, blinks, gaze, joint-held props (static
+// AI sheets only when project.json opts in with "static_cast_sheets": true).
 //   1 s1_street_arrival  night street: top-down crane over the arriving パトカー -> eye level, cuffs, the "?" tease
 //     s1_commute         day street, NOV 1: drone drop into a tracking shot of the man among commuters
 //   2 s2_apartment       mid-air -> corridor -> through the 305号室 door behind her -> orbit of the argument ->
@@ -18,13 +20,13 @@
 //     s6_closing         the man calms down (x10) -> window pull-out to the skyline, drifting through the CTA
 // Positions are SET-LOCAL metres (sets.ts ORIGIN is added by world.ts). Japanese text lives only on sets.ts signs.
 import { LightName } from "../../../engines/cartoon_3d_short/src/engine/lights";
-import { person, blob, FPS, clamp01, smooth, viewOf, lidAt, Stage, CamInfo, Who } from "../../../engines/cartoon_3d_short/src/engine/cast";
+import { FPS, clamp01, smooth, Stage, CamInfo, Who } from "../../../engines/cartoon_3d_short/src/engine/cast";
 import { Timeline, wordTime } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import { INK } from "../../../engines/cartoon_3d_short/src/engine/toon";
 import { rig, chain, Key, Cam, topDownCrane, doorwayFlythrough, smoothOrbit, windowDronePullout, Drift } from "../../../engines/cartoon_3d_short/src/engine/camera";
 import { Beat } from "../../../engines/cartoon_3d_short/src/engine/emote";
 import { perform, PerformOpts } from "../../../engines/cartoon_3d_short/src/engine/perform";
-import { sheetFor } from "../../../engines/cartoon_3d_short/src/engine/sprites";
+import { L_MAN, L_GF, L_COP, L_PROS } from "./castlooks";
 import { SetName, V3 } from "./sets";
 import { SignName, SIGNS, signTex } from "./signs";
 
@@ -65,45 +67,39 @@ export type Props = {
   /** the kitchen knife: 0 in its block .. 1 pulled out of frame (then hidden: it is in his hand) */ knife?: number;
   /** 在留カード on the low table (default shown) */ card?: boolean;
   /** prosecutor's desk: stamp height above the paper (m; null = hidden), its slide off the paper (m, +x); 不起訴 imprint 0 / 1 */
-  stamp?: number | null; stampX?: number; mark?: number;
+  stamp?: number | null; stampX?: number; stampZ?: number; mark?: number;
 };
 
 // ---------------- cast (sheet = file names looked up in public/cast, first hit wins) ----------------
-export const MAN: Who = { i: 1, okey: "man", sheet: ["man"], o: { jacket: "#36507a", pants: "#2c3140", boots: "#2a2220", hat: "hair", hair: "#141012", skin: "#b07a52", glasses: true, moustache: "#1a1210", zip: "#a9bbd6", tie: "#7a1f2b" } };
-export const GF: Who = { i: 2, okey: "gf", sheet: ["girlfriend", "gf", "woman"], o: { jacket: "#b5463c", pants: "#3a3550", boots: "#3a2a22", hat: "longhair", hair: "#1a1414", skin: "#c48a62", bindi: true } };
-export const COP: Who = { i: 3, okey: "cop", sheet: ["officer", "police", "cop"], o: { jacket: "#22304f", pants: "#1d2740", boots: INK, hat: "police", cap: "#1d2a48", skin: "#f0caa4", badge: "#e8c45a", belt: "#15151a" } };
-export const PROS: Who = { i: 5, okey: "pros", sheet: ["prosecutor", "pros"], o: { jacket: "#2b2f3a", pants: "#2b2f3a", boots: INK, hat: "hair", hair: "#3a3a40", skin: "#ecc7a0", tie: "#7a1f2b", glasses: true, build: "stout" } };
+export const MAN: Who = { i: 1, okey: "man", sheet: ["man"], look: L_MAN, scale: 1.05, o: { jacket: "#36507a", pants: "#2c3140", boots: "#2a2220", hat: "hair", hair: "#141012", skin: "#b07a52", glasses: true, moustache: "#1a1210", zip: "#a9bbd6", tie: "#7a1f2b" } };
+export const GF: Who = { i: 2, okey: "gf", sheet: ["girlfriend", "gf", "woman"], look: L_GF, scale: 0.98, o: { jacket: "#b5463c", pants: "#3a3550", boots: "#3a2a22", hat: "longhair", hair: "#1a1414", skin: "#c48a62", bindi: true } };
+export const COP: Who = { i: 3, okey: "cop", sheet: ["officer", "police", "cop"], look: L_COP, scale: 1.07, o: { jacket: "#22304f", pants: "#1d2740", boots: INK, hat: "police", cap: "#1d2a48", skin: "#f0caa4", badge: "#e8c45a", belt: "#15151a" } };
+export const PROS: Who = { i: 5, okey: "pros", sheet: ["prosecutor", "pros"], look: L_PROS, scale: 1.04, o: { jacket: "#2b2f3a", pants: "#2b2f3a", boots: INK, hat: "hair", hair: "#3a3a40", skin: "#ecc7a0", tie: "#7a1f2b", glasses: true, build: "stout" } };
 export const CAST = { MAN, GF, COP, PROS };
 
-/** a timed walk: [t, x, z] waypoints, smooth per leg; before / after it the walker stands at the ends */
-type Way = [number, number, number];
-const walkAt = (t: number, ws: Way[]) => {
-  if (t <= ws[0][0]) return { x: ws[0][1], z: ws[0][2], moving: false, dx: 0, dz: 1 };
+/** a timed walk: [t, x, z] waypoints, eased per leg; before / after it the walker stands at the ends. Also returns the
+ *  velocity (m/s) and the distance walked so far (m): the rig's legs cycle on the distance, so feet never slide */
+export type Way = [number, number, number];
+export const walkAt = (t: number, ws: Way[]) => {
+  let dist = 0;
+  if (t <= ws[0][0]) return { x: ws[0][1], z: ws[0][2], moving: false, vx: 0, vz: 0, dist: 0 };
   for (let i = 0; i + 1 < ws.length; i++) {
-    const [t0, x0, z0] = ws[i], [t1, x1, z1] = ws[i + 1];
+    const [t0, x0, z0] = ws[i], [t1, x1, z1] = ws[i + 1], seg = Math.hypot(x1 - x0, z1 - z0);
     if (t < t1) {
-      const u = smooth((t - t0) / Math.max(1e-3, t1 - t0)), d = Math.hypot(x1 - x0, z1 - z0) || 1;
-      return { x: x0 + (x1 - x0) * u, z: z0 + (z1 - z0) * u, moving: d > 0.05 && u > 0.04 && u < 0.96, dx: (x1 - x0) / d, dz: (z1 - z0) / d };
+      const T = Math.max(1e-3, t1 - t0), q = (t - t0) / T, u = smooth(q), du = (6 * q * (1 - q)) / T;
+      return { x: x0 + (x1 - x0) * u, z: z0 + (z1 - z0) * u, moving: seg * du > 0.05, vx: (x1 - x0) * du, vz: (z1 - z0) * du, dist: dist + seg * u };
     }
+    dist += seg;
   }
   const l = ws[ws.length - 1];
-  return { x: l[1], z: l[2], moving: false, dx: 0, dz: 1 };
+  return { x: l[1], z: l[2], moving: false, vx: 0, vz: 0, dist };
 };
-/** someone acting along a walk: front view standing, stroll while moving (side view for drawn cards) */
+/** where a walker is at t, as [x, z] (a talk partner to face) */
+const xz = (t: number, ws: Way[]): [number, number] => { const p = walkAt(t, ws); return [p.x, p.z]; };
+/** someone acting along a walk: the rig walks (facing the way it moves) while moving, acts per beat when standing */
 const actor = (c: Ctx, cam: CamInfo, out: Stage, who: Who, y: number, ws: Way[], beats: Beat[], o: PerformOpts = {}) => {
   const p = walkAt(c.t, ws);
-  if (p.moving) {
-    const v = viewOf(cam, p.x, p.z, p.dx, p.dz);
-    if (v.side && !sheetFor(who.sheet)) {
-      // drawn side view while crossing the frame (a sheet character keeps its front card: perform bobs it)
-      const ph = c.t * 1.0 + who.i * 0.37;
-      out.places.push(person(cam, who, p.x, y, p.z, v, { mode: "stroll", phase: ph, blink: lidAt(c.t, who.i) }, { mode: "march", phase: ph, stride: 0.8 * Math.max(0.3, v.fs) }));
-      blob(cam, out, p.x, y, p.z);
-      return;
-    }
-    return perform(c, cam, out, who, p.x, y, p.z, beats, { ...o, mode: "stroll", phase: c.t });
-  }
-  return perform(c, cam, out, who, p.x, y, p.z, beats, o);
+  return perform(c, cam, out, who, p.x, y, p.z, beats, { ...o, vel: p.moving ? [p.vx, p.vz] : undefined, dist: p.dist });
 };
 const at = (x: number, z: number): Way[] => [[0, x, z]];
 
@@ -113,6 +109,21 @@ const card = (c: Ctx, out: Stage, name: SignName, x: number, y: number, z: numbe
   const u = clamp01((c.t - t0) * FPS / 6), pop = u < 1 ? 0.6 + 0.55 * Math.sin(u * Math.PI * 0.75) : 1 + 0.03 * Math.sin((c.t - t0) * 5);
   const s = SIGNS[name], ww = w * pop;
   out.fx.push({ key: "card|" + name, cw: s.w, ch: s.h, draw: (p) => p.g.drawImage(signTex(name).image as CanvasImageSource, 0, 0), x, y: y + 0.04 * Math.sin((c.t - t0) * 3), z, w: ww, h: (ww * s.h) / s.w });
+};
+
+/** the 不起訴 stamp: on the desk by the files -> picked up (a hand's width, beside the paper) -> wind-up over the
+ *  document -> SLAM on the drop (the 0.35 s dead silence + boom) -> pressed -> lifted aside to show the red imprint */
+const stampPath = (c: Ctx) => {
+  const t = c.t, d = c.drop, A = wordTime(c.tl, 10, "अचम्मको");
+  const up = ramp(t, A - 0.2, A + 0.4), over = ramp(t, d - 0.32, d - 0.12), off = ramp(t, d + 0.4, d + 0.8);
+  let lift = 0.07 * up;
+  if (t >= d - 0.32 && t < d - 0.12) lift = 0.07 + 0.05 * over;
+  else if (t >= d - 0.12 && t < d) lift = 0.12 * (1 - ((t - (d - 0.12)) / 0.12) ** 2);
+  else if (t >= d && t < d + 0.4) lift = 0;
+  else if (t >= d + 0.4) lift = 0.06 * off;
+  const x = STAMP_REST[0] + (DOC[0] - STAMP_REST[0]) * over + (STAMP_REST[0] - DOC[0]) * off * (t >= d ? 1 : 0);
+  const z = STAMP_REST[2] + (DOC[2] + 0.02 - STAMP_REST[2]) * over + (STAMP_REST[2] - DOC[2] - 0.02) * off * (t >= d ? 1 : 0);
+  return { stamp: lift, stampX: x, stampZ: z };
 };
 
 // ---------------- shot definitions ----------------
@@ -138,9 +149,10 @@ const CAR_X = 2.3, CAR_Z = -9.5, SW = 0.141;
 const A_MAN: V3 = [-0.45, 0, 0.15], A_GF: V3 = [0.45, 0, 0.32], A_COUNTER: V3 = [-1.0, 0, 1.5], A_GF_BACK: V3 = [0.62, 0, -0.05];
 const KNIFE: V3 = [-1.25, 1.2, 2.075], CARD: V3 = [0.05, 0.364, -1.32], WIN: V3 = [0.45, 1.45, -3.6];
 // ---- interrogation: the man seated at the table end, the officer standing behind the table with his notebook ----
-const I_MAN: V3 = [-1.0, 0.42, 0.05], I_COP: V3 = [0.2, 0, -1.0];
-// ---- prosecutor's office: seated behind the desk; the decision document under the stamp ----
-const P_PROS: V3 = [0, 0.42, -1.55], DOC: V3 = [0, 0.785, -0.62];
+const I_MAN: V3 = [-1.0, 0, 0.05], I_COP: V3 = [0.2, 0, -1.0], I_SEAT = 0.48;
+// ---- prosecutor's office: seated close behind the desk (seat 0.46); the decision document on HIS side of the desk, so
+// the stamp in his (3D) hand reaches it; the stamp rests by the pad on his left until he picks it up ----
+const P_PROS: V3 = [0, 0, -1.32], P_SEAT = 0.46, DOC: V3 = [0, 0.785, -0.9], STAMP_REST: V3 = [0.34, 0.79, -0.98];
 
 const D_IN: Drift = { pos: 0.012, look: 0.008, roll: 0.003 };      // handheld, interiors
 const D_AIR: Drift = { pos: 0.05, look: 0.03, roll: 0.004, speed: 0.6 }; // drone, exteriors
@@ -161,11 +173,12 @@ export const SHOTS: Record<string, ShotDef> = {
     props: (c) => ({ car: { x: CAR_X, z: arrive(c.t, 0, Math.min(3.0, c.W(0, "पक्राउ") - 0.3), -48, CAR_Z), on: true } }),
     cast: (c, cam, out) => {
       const P = c.W(0, "पक्राउ"), Q = c.W(0, "तर");
-      actor(c, cam, out, COP, 0, at(1.7, -5.95), [{ t: 0, emo: "neutral", prop: "handcuffs" }, { t: P, emo: "angry", prop: "reach", to: 0.85 }], { facing: -1 });
-      actor(c, cam, out, MAN, 0, at(0.9, -5.6), [
+      const M: [number, number] = [0.9, -5.6], K: [number, number] = [1.7, -5.95];
+      actor(c, cam, out, COP, 0, at(...K), [{ t: 0, emo: "neutral", prop: "handcuffs" }, { t: P, emo: "angry", prop: "reach", to: 0.85, talk: true }], { faceTo: M });
+      actor(c, cam, out, MAN, 0, at(...M), [
         { t: 0, emo: "angry" }, { t: P, emo: "shocked", prop: "cuffs" }, { t: Q, emo: "pleading", prop: "cuffs", look: 0.4 },
         { t: c.W(0, "सोच्नै"), emo: "thinking", prop: "cuffs", look: 0.4 },
-      ], { facing: 1 });
+      ], { faceTo: K });
     },
     kicks: (c) => [c.W(0, "पक्राउ")],
   },
@@ -183,7 +196,8 @@ export const SHOTS: Record<string, ShotDef> = {
     focus: (c) => [5.1, 1.4, -24 + 1.15 * (c.t - c.L(1).a)],
     cast: (c, cam, out) => {
       const a = c.L(1).a, z = -24 + 1.15 * (c.t - a);
-      perform(c, cam, out, MAN, 5.1, SW, z, [{ t: a, emo: "neutral", prop: "bag" }, { t: c.W(1, "३२"), emo: "smug", prop: "bag" }, { t: c.W(1, "कम्पनीमा"), emo: "laugh", prop: "bag" }], { mode: "stroll", phase: c.t });
+      perform(c, cam, out, MAN, 5.1, SW, z, [{ t: a, emo: "neutral", prop: "bag" }, { t: c.W(1, "३२"), emo: "smug", prop: "bag" }, { t: c.W(1, "कम्पनीमा"), emo: "laugh", prop: "bag" }],
+        { mode: "walk", vel: [0, 1.15], dist: 1.15 * (c.t - a) });
     },
   },
 
@@ -216,21 +230,25 @@ export const SHOTS: Record<string, ShotDef> = {
     cast: (c, cam, out) => {
       const L2 = c.L(2), L3 = c.L(3), L4 = c.L(4), L5 = c.L(5), L6 = c.L(6), D = L2.e + 0.15 - L2.a;
       const kt = c.W(5, "छुरी") + 0.2, J = c.W(4, "ज्याकेट"), G = c.W(3, "झगडा"), N = c.W(5, "नराम्रो"), Dh = c.W(6, "धन्य");
-      actor(c, cam, out, MAN, 0, [[L5.a, ...pick(A_MAN)], [L5.a + 0.5, ...pick(A_COUNTER)]], [
+      // she walks in through the door (her back / 3-4 to the following lens), then the two face each other
+      const manW: Way[] = [[L5.a, ...pick(A_MAN)], [L5.a + 0.5, ...pick(A_COUNTER)]];
+      const gfW: Way[] = [
+        [L2.a + 0.12 * D, 0.95, 3.3], [L2.a + 0.3 * D, 0.9, 2.2], [L2.a + 0.5 * D, 0.75, 1.0], [L2.a + D, A_GF[0], A_GF[2]],
+        [L5.a + 0.1, A_GF[0], A_GF[2]], [L5.a + 0.7, A_GF_BACK[0], A_GF_BACK[2]],
+      ];
+      const mP = xz(c.t, manW), gP = xz(c.t, gfW);
+      actor(c, cam, out, MAN, 0, manW, [
         { t: 0, emo: "neutral" }, { t: L2.s + 1.3, emo: "laugh", wave: true }, { t: L3.s, emo: "talk", talk: true },
         { t: G, emo: "angry", prop: "point", talk: true }, { t: L4.s + 0.9, emo: "angry", prop: "point", talk: true, headTilt: -0.05 },
         { t: J, emo: "angry", prop: "reach", ease: 0.25 }, { t: L5.a, emo: "angry" },
         { t: kt + 0.3, emo: "angry", prop: "knife", ease: 0.3 }, { t: N, emo: "angry", prop: "knife", talk: true, headTilt: 0.06 },
         { t: L6.s + 0.3, emo: "shocked", prop: "knife", to: 0.4 }, { t: Dh + 0.6, emo: "pleading", prop: "knife", to: 0 },
-      ], { facing: 1 });
-      actor(c, cam, out, GF, 0, [
-        [L2.a + 0.12 * D, 0.95, 3.3], [L2.a + 0.3 * D, 0.9, 2.2], [L2.a + 0.5 * D, 0.75, 1.0], [L2.a + D, A_GF[0], A_GF[2]],
-        [L5.a + 0.1, A_GF[0], A_GF[2]], [L5.a + 0.7, A_GF_BACK[0], A_GF_BACK[2]],
-      ], [
+      ], { faceTo: c.t < L2.a + D ? undefined : gP, gazeAt: [gP[0], 1.45, gP[1]] });
+      actor(c, cam, out, GF, 0, gfW, [
         { t: 0, emo: "laugh" }, { t: L3.s, emo: "neutral" }, { t: G, emo: "angry", talk: true },
         { t: L4.s + 0.9, emo: "angry", talk: true }, { t: J, emo: "shocked", prop: "chest" },
         { t: N, emo: "cry", prop: "chest" }, { t: L6.s, emo: "shocked", prop: "chest" }, { t: Dh, emo: "cry", prop: "chest" },
-      ], { facing: -1, slash: ramp(c.t, L6.s + 0.15, L6.s + 0.35) });
+      ], { faceTo: mP, slash: ramp(c.t, L6.s + 0.15, L6.s + 0.35) });
     },
     kicks: (c) => [c.W(4, "ज्याकेट") + 0.1, c.W(5, "छुरी") + 0.25, c.L(6).s + 0.2],
   },
@@ -261,17 +279,18 @@ export const SHOTS: Record<string, ShotDef> = {
     props: (c) => ({ door: ramp(c.t, c.L(7).a + 0.15, c.L(7).a + 0.7), knife: 1, card: c.t < c.W(8, "भिसा") + 1.0 }),
     cast: (c, cam, out) => {
       const L7 = c.L(7), L8 = c.L(8), L9 = c.L(9), P = c.W(7, "पक्राउ"), V = c.W(8, "भिसा");
-      actor(c, cam, out, COP, 0, [[L7.a + 0.45, 0.95, 4.0], [L7.s + 1.3, 0.75, 1.5], [P - 0.1, 0.25, 1.05]], [
+      const copW: Way[] = [[L7.a + 0.45, 0.95, 4.0], [L7.s + 1.3, 0.75, 1.5], [P - 0.1, 0.25, 1.05]], kP = xz(c.t, copW), M: [number, number] = [-0.55, 1.0];
+      actor(c, cam, out, COP, 0, copW, [
         { t: 0, emo: "angry", prop: "handcuffs" }, { t: P, emo: "neutral", prop: "reach", to: 0.85 }, { t: L8.s, emo: "thinking", prop: "notebook" },
         { t: L9.s, emo: "neutral", prop: "notebook" },
-      ], { facing: -1 });
-      actor(c, cam, out, MAN, 0, at(-0.55, 1.0), [
+      ], { faceTo: M });
+      actor(c, cam, out, MAN, 0, at(...M), [
         { t: 0, emo: "shocked" }, { t: L7.s + 1.0, emo: "pleading", look: 0.3 }, { t: P, emo: "cry", prop: "cuffs" },
         { t: L8.s, emo: "shocked", prop: "cuffs" }, { t: V, emo: "cry", prop: "cuffs", headTilt: 0.08 }, { t: L9.s, emo: "cry", prop: "cuffs", headTilt: 0.1 },
-      ], { facing: 1 });
+      ], { faceTo: kP });
       actor(c, cam, out, GF, 0, at(1.05, -0.65), [
         { t: 0, emo: "cry", prop: "chest" }, { t: P, emo: "pleading", prop: "chest" }, { t: L8.s + 1.0, emo: "thinking" }, { t: L9.s, emo: "cry" },
-      ], { facing: -1, slash: 1 });
+      ], { faceTo: M, slash: 1 });
     },
     kicks: (c) => [c.W(7, "पक्राउ"), c.W(8, "भिसा")],
   },
@@ -286,22 +305,24 @@ export const SHOTS: Record<string, ShotDef> = {
         { t: N + 0.9, pos: [-0.95, 1.62, 4.55], look: [-0.9, 1.5, 2.0], fov: 44 },
         { t: Math.max(N + 1.6, A - 0.2), pos: [-0.85, 1.55, 2.4], look: [-0.2, 1.1, -1.2], fov: 44 },
         { t: Math.max(N + 2.3, A + 0.8), pos: [-0.2, 1.45, 1.0], look: [0, 1.1, -1.4], fov: 40 },
-        { t: d - 0.35, pos: [0.05, 1.25, -0.12], look: [DOC[0], 0.8, DOC[2]], fov: 36 },
-        { t: d + 0.45, pos: [0.03, 1.12, -0.22], look: [DOC[0], 0.79, DOC[2]], fov: 34 },
+        { t: d - 0.35, pos: [0.05, 1.25, DOC[2] + 0.5], look: [DOC[0], 0.8, DOC[2]], fov: 36 },
+        { t: d + 0.45, pos: [0.03, 1.12, DOC[2] + 0.4], look: [DOC[0], 0.79, DOC[2]], fov: 34 },
         { t: n + 0.4, pos: [0.4, 1.42, 0.6], look: [0, 0.95, -0.9], fov: 40 },
       ]);
     }, D_IN),
     dof: (c) => 4 + 7 * ramp(c.t, c.W(10, "अचम्मको") - 0.8, c.W(10, "अचम्मको")),
-    props: (c) => {
-      const d = c.drop, t = c.t;
-      const lift = t < d - 0.12 ? 0.3 + 0.08 * ramp(t, d - 0.7, d - 0.12) : t < d ? 0.38 * (1 - ((t - (d - 0.12)) / 0.12) ** 2) : t < d + 0.4 ? 0 : 0.1 * ramp(t, d + 0.4, d + 0.75);
-      return { prosDoor: ramp(t, c.L(10).a + 0.25, c.L(10).a + 1.0), stamp: lift, stampX: 0.42 * ramp(t, d + 0.4, d + 0.8), mark: t >= d ? 1 : 0 };
-    },
+    props: (c) => ({ prosDoor: ramp(c.t, c.L(10).a + 0.25, c.L(10).a + 1.0), ...stampPath(c), mark: c.t >= c.drop ? 1 : 0 }),
     cast: (c, cam, out) => {
-      const A = c.W(10, "अचम्मको"), d = c.drop;
-      perform(c, cam, out, PROS, ...P_PROS, [
-        { t: 0, emo: "thinking", prop: "file" }, { t: A, emo: "neutral", prop: "file" }, { t: d - 0.8, emo: "angry" }, { t: d + 0.4, emo: "smug" },
-      ], { mode: "sit", shadow: false });
+      const A = c.W(10, "अचम्मको"), d = c.drop, hold = c.t >= A - 0.2;
+      // the stamp is IN his left hand: a real 3D arm from his shoulder to the 3D stamp's handle (Stage.links), so it
+      // rests on the desk, rises a hand's width beside the paper (never in front of his face) and slams onto it
+      const r = perform(c, cam, out, PROS, ...P_PROS, [
+        { t: 0, emo: "thinking", prop: "file" }, { t: A - 0.2, emo: "neutral" }, { t: d - 0.8, emo: "angry", talk: false }, { t: d + 0.4, emo: "smug" },
+      ], { mode: "sit", seat: P_SEAT, shadow: false, faceTo: [DOC[0], DOC[2] + 0.6], gazeAt: DOC, arm3d: hold ? "L" : undefined });
+      if (hold && r.place && r.joints) {
+        const sp = stampPath(c);
+        (out.links ??= []).push({ place: r.place, from: r.joints.shoulders.L, to: [sp.stampX, 0.79 + (sp.stamp ?? 0) + 0.23, sp.stampZ], sleeve: L_PROS.top, cuff: L_PROS.inner ?? "#ffffff", skin: L_PROS.skin });
+      }
     },
     kicks: (c) => [c.drop],
   },
@@ -330,11 +351,11 @@ export const SHOTS: Record<string, ShotDef> = {
         { t: 0, emo: "thinking" }, { t: K, emo: "shocked" }, { t: c.W(11, "यही"), emo: "thinking", look: 0.3 },
         { t: L12.s, emo: "pleading" }, { t: L13.s, emo: "talk" }, { t: c.W(13, "छुरी"), emo: "smug" }, { t: J, emo: "laugh" },
         { t: L14.s, emo: "smug" }, { t: c.W(14, "झगडा"), emo: "pleading" },
-      ], { mode: "sit", facing: 1, ownLines: [13], shadow: false });
+      ], { mode: "sit", seat: I_SEAT, ownLines: [13], shadow: false, faceTo: [I_COP[0], I_COP[2]] });
       perform(c, cam, out, COP, ...I_COP, [
         { t: 0, emo: "neutral", prop: "notebook" }, { t: K, emo: "thinking", prop: "notebook" }, { t: L12.s, emo: "neutral", prop: "notebook" },
         { t: L13.s + 1.0, emo: "thinking", prop: "notebook" }, { t: J, emo: "shocked", prop: "notebook" }, { t: L14.s + 0.8, emo: "angry", prop: "notebook" },
-      ], { facing: -1 });
+      ], { faceTo: [I_MAN[0], I_MAN[2]] });
       if (c.t < L11.n) card(c, out, "question", -0.55, 2.3, 0.0, 0.34, K);
     },
   },
@@ -351,8 +372,8 @@ export const SHOTS: Record<string, ShotDef> = {
     props: () => ({ knife: 1, door: 0 }),
     cast: (c, cam, out) => {
       const a = c.W(13, "छुरी");
-      perform(c, cam, out, MAN, ...A_COUNTER, [{ t: 0, emo: "laugh", prop: "knife", to: 0.75 }, { t: a + 0.9, emo: "smug", prop: "knife", to: 0.75, talk: true }], { facing: 1 });
-      perform(c, cam, out, GF, -0.3, 0, 2.0, [{ t: 0, emo: "angry" }, { t: a + 0.7, emo: "shocked", prop: "chest" }], { facing: -1 });
+      perform(c, cam, out, MAN, ...A_COUNTER, [{ t: 0, emo: "laugh", prop: "knife", to: 0.75 }, { t: a + 0.9, emo: "smug", prop: "knife", to: 0.75, talk: true }], { faceTo: [-0.3, 2.0] });
+      perform(c, cam, out, GF, -0.3, 0, 2.0, [{ t: 0, emo: "angry" }, { t: a + 0.7, emo: "shocked", prop: "chest" }], { faceTo: [A_COUNTER[0], A_COUNTER[2]] });
     },
   },
 
@@ -364,20 +385,20 @@ export const SHOTS: Record<string, ShotDef> = {
       return chain(
         smoothOrbit({ t0: L15.a, t1: M - 0.45, center: [0, 1.0, -1.1], r: 2.3, r1: 1.9, a0: 0.75, a1: -0.25, h: 1.65, h1: 1.5, fov: 42 }),
         [
-          { t: M + 0.2, pos: [0.0, 1.2, -0.25], look: [DOC[0], DOC[1], DOC[2] - 0.03], fov: 34 },
-          { t: M + 1.4, pos: [0.0, 1.1, -0.33], look: [DOC[0], DOC[1], DOC[2] - 0.02], fov: 32 },
-          { t: L15.n + 0.4, pos: [0.25, 1.35, -0.02], look: [0, 0.85, -0.8], fov: 36 },
+          { t: M + 0.2, pos: [0.0, 1.2, DOC[2] + 0.37], look: [DOC[0], DOC[1], DOC[2] - 0.03], fov: 34 },
+          { t: M + 1.4, pos: [0.0, 1.1, DOC[2] + 0.29], look: [DOC[0], DOC[1], DOC[2] - 0.02], fov: 32 },
+          { t: L15.n + 0.4, pos: [0.25, 1.35, DOC[2] + 0.6], look: [0, 0.85, DOC[2] - 0.18], fov: 36 },
         ],
       );
     }, D_IN),
     dof: 10,
-    props: () => ({ stamp: null, mark: 1, prosDoor: 0 }),
+    props: () => ({ stamp: 0, stampX: STAMP_REST[0], stampZ: STAMP_REST[2], mark: 1, prosDoor: 0 }),
     cast: (c, cam, out) => {
       const L15 = c.L(15);
       perform(c, cam, out, PROS, ...P_PROS, [
         { t: 0, emo: "thinking", prop: "file" }, { t: c.W(15, "अवस्था"), emo: "neutral", prop: "notebook" },
         { t: c.W(15, "प्रमाण"), emo: "thinking", prop: "file" }, { t: c.W(15, "मुद्दा"), emo: "neutral" }, { t: L15.e - 0.4, emo: "smug" },
-      ], { mode: "sit", shadow: false });
+      ], { mode: "sit", seat: P_SEAT, shadow: false });
     },
   },
 
@@ -397,11 +418,12 @@ export const SHOTS: Record<string, ShotDef> = {
     props: (c) => ({ car: { x: CAR_X, z: arrive(c.t, c.L(16).a, c.W(16, "पक्राउ") - 0.5, -80, CAR_Z), on: true } }),
     cast: (c, cam, out) => {
       const S = c.W(16, "पक्राउ") - 0.5, J = c.W(16, "मजाक");
+      const copW: Way[] = [[S, 1.25, -9.3], [S + 0.6, 0.95, -8.55]];
       perform(c, cam, out, MAN, 0.25, 0, -8.0, [
         { t: 0, emo: "neutral", prop: "phone" }, { t: c.W(16, "केस"), emo: "talk", prop: "phone", talk: true }, { t: J, emo: "laugh", prop: "knife", to: 0.7 },
         { t: S + 0.3, emo: "shocked", prop: "cuffs" }, { t: S + 1.6, emo: "cry", prop: "cuffs" },
-      ], { facing: 1 });
-      if (c.t >= S) actor(c, cam, out, COP, 0, [[S, 1.25, -9.3], [S + 0.6, 0.95, -8.55]], [{ t: S, emo: "angry", prop: "handcuffs" }, { t: S + 0.9, emo: "neutral", prop: "reach", to: 0.85 }], { facing: -1 });
+      ], { faceTo: c.t >= S ? xz(c.t, copW) : undefined, facing: 1 });
+      if (c.t >= S) actor(c, cam, out, COP, 0, copW, [{ t: S, emo: "angry", prop: "handcuffs" }, { t: S + 0.9, emo: "neutral", prop: "reach", to: 0.85 }], { faceTo: [0.25, -8.0] });
     },
     kicks: (c) => [c.W(16, "पक्राउ")],
   },
@@ -429,10 +451,10 @@ export const SHOTS: Record<string, ShotDef> = {
     props: () => ({ knife: 0, door: 0, card: false }),
     cast: (c, cam, out) => {
       const L18 = c.L(18), L19 = c.L(19), T = c.W(17, "दश");
-      perform(c, cam, out, MAN, -0.05, 0.08, -0.55, [
+      perform(c, cam, out, MAN, -0.05, 0, -0.55, [
         { t: 0, emo: "angry" }, { t: c.W(17, "हातमा"), emo: "pleading" }, { t: T, emo: "thinking" }, { t: c.W(17, "सोच्नुहोस्"), emo: "smug" },
         { t: L18.s, emo: "thinking", look: 0.3 }, { t: c.W(18, "Comment"), emo: "talk", talk: true }, { t: L19.s, emo: "laugh", wave: true },
-      ], { mode: "sit", facing: 0, shadow: false });
+      ], { mode: "sit", seat: 0.12, facing: 0, shadow: false });
       if (c.t < L18.a) card(c, out, "ten", 0.5, 1.62, -0.9, 0.38, T);
     },
   },

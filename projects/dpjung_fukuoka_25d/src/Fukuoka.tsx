@@ -2,11 +2,12 @@
 // Whisper-aligned custom voiceover (timeline.json); calculateMetadata sizes the video to the voice and lists the QA
 // frames (continuous scenes are long: one still every ~3.2 s of each, at least two per scene). The film shell (post chain, crossfade layers, subtitles, watermark, CTA) is the engine's Short.
 import React, { useMemo } from "react";
-import { CalculateMetadataFunction } from "remotion";
+import { CalculateMetadataFunction, useVideoConfig } from "remotion";
 import { Short, Film } from "../../../engines/cartoon_3d_short/src/engine/Short";
 import { Timeline } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import { useFonts } from "../../../engines/cartoon_3d_short/src/engine/fonts";
 import { useSheets } from "../../../engines/cartoon_3d_short/src/engine/sprites";
+import { RES } from "../../../engines/cartoon_3d_short/src/engine/cast";
 import { shotDef } from "./jsonscene";
 import { FukuokaWorld } from "./world";
 
@@ -49,10 +50,14 @@ export const makeFilm = (tl: Timeline): Film => ({
 
 export const Fukuoka: React.FC<Timeline> = (tl) => {
   const ready = useFonts(); // signs and subtitles are painted with the bundled Noto fonts: wait for them
-  const sheets = useSheets(); // optional AI emotion sheets (public/cast/*.png|jpg|jpeg|webp), keyed once per tab
+  // static AI emotion sheets (public/cast/*) only when project.json opts in ("static_cast_sheets": true, default false):
+  // by default every character is the articulated CharacterRig (rig.ts)
+  const sheets = useSheets(!!tl.staticCast);
+  // card canvases are sized for the output: FAST_MODE (1280 high) draws and uploads ~44 % fewer pixels per card
+  RES.k = useVideoConfig().height / 1920;
   // the props object is new on every render: key the film (and so the world, built once per tab) on the timeline's
   // stable contents, never on the props object, or every frame would rebuild all six sets
-  const film = useMemo(() => makeFilm(tl), [tl.shots, tl.words, tl.lines, tl.flash, tl.xfade, tl.qaFrames, tl.qaSequence, tl.renderFps, tl.post, tl.scenes, tl.gfx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const film = useMemo(() => makeFilm(tl), [tl.shots, tl.words, tl.lines, tl.flash, tl.xfade, tl.qaFrames, tl.qaSequence, tl.renderFps, tl.post, tl.scenes, tl.gfx, tl.lip, tl.staticCast]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!ready || !sheets) return null;
   return <Short film={film} />;
 };

@@ -106,16 +106,17 @@ export const loadSheets = () => {
   return loadP;
 };
 /** holds the frame until the sheets are sliced (instant when public/cast is empty) */
-export const useSheets = () => {
-  const [ok, setOk] = useState(done);
+/** enabled = timeline.staticCast (opt-in): when off, nothing is fetched and the articulated rig draws everyone */
+export const useSheets = (enabled = true) => {
+  const [ok, setOk] = useState(done || !enabled);
   useLayoutEffect(() => {
-    if (done) { setOk(true); return; }
+    if (done || !enabled) { setOk(true); return; }
     const h = delayRender("cast sheets", { timeoutInMilliseconds: 60000 });
     let open = true, live = true;
     const release = () => { if (open) { open = false; continueRender(h); } };
     loadSheets().finally(() => { if (live) setOk(true); release(); });
     return () => { live = false; release(); };
-  }, []);
+  }, [enabled]);
   return ok;
 };
 

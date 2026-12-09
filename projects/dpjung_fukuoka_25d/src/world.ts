@@ -7,12 +7,16 @@
 //   sets       only the shot's set is visible; interior walls the lens is behind are hidden (cutaway); day / night
 //              dressing, instanced window grids + skyline beacons, the commuter crowd, the パトカー and its light bar,
 //              wall clocks (ticking second hands), doors, the knife, the 在留カード, the stamp
-//   cast + fx  pooled canvas cards (cast.ts; AI emotion sheets or drawn bean-heads), squash-and-stretch, blobs, fx
+//   cast + fx  pooled canvas cards (articulated CharacterRig characters, rig.ts), squash-and-stretch, blobs, fx, and real
+//              3D arms (Stage.links) from a card's shoulder joint to a 3D prop (the stamp in the prosecutor's hand)
+//   shadows    the key light's shadow camera is fitted to the whole visible view (camera frustum slice in light space,
+//              texel-snapped), so night streets and rooms are shadowed to the horizon, not cut off near the focus
 import * as THREE from "three";
 import { TONE, CHAR, untone } from "../../../engines/cartoon_3d_short/src/engine/shade";
 import { LIGHTS, LOOK } from "../../../engines/cartoon_3d_short/src/engine/lights";
 import { NOINK } from "../../../engines/cartoon_3d_short/src/engine/ink";
-import { Pool, Actor, Fx, Stage, CamInfo, FPS } from "../../../engines/cartoon_3d_short/src/engine/cast";
+import { Pool, Actor, Fx, Stage, CamInfo, FPS, SU } from "../../../engines/cartoon_3d_short/src/engine/cast";
+import { Arm3D } from "../../../engines/cartoon_3d_short/src/engine/arm3d";
 import { Timeline } from "../../../engines/cartoon_3d_short/src/engine/timeline";
 import type { Posed, WorldLike } from "../../../engines/cartoon_3d_short/src/engine/Short";
 import { buildSets, SetHandles, SetName, ORIGIN, V3 } from "./sets";
@@ -28,6 +32,7 @@ export class FukuokaWorld implements WorldLike {
   private pool = new Pool();
   private actors: Actor[] = [];
   private fxs: Fx[] = [];
+  private arms: Arm3D[] = [];
   private hemi = new THREE.HemisphereLight("#cfe6ff", "#6c5c8c", 1.1);
   private sun = new THREE.DirectionalLight("#fff0d6", 2.6);
   private sky: THREE.Mesh; private skyMat: THREE.ShaderMaterial;
@@ -97,6 +102,27 @@ export class FukuokaWorld implements WorldLike {
     this.sunCache.set(id, v);
     return v;
   }
+  /** fit the key light's orthographic shadow camera around the visible slice [0, far] m of the view frustum (in
+   *  light space, square, radius stepped and centre snapped to whole texels so the shadows never swim) */
+  private fitShadow(cam: THREE.PerspectiveCamera, focus: THREE.Vector3, sunDir: THREE.Vector3, far: number, minR: number) {
+    const sc = this.sun.shadow.camera;
+    this.sun.position.copy(focus).addScaledVector(sunDir, 260); this.sun.target.position.copy(focus);
+    sc.position.copy(this.sun.position); sc.lookAt(focus); sc.updateMatrixWorld(); sc.matrixWorldInverse.copy(sc.matrixWorld).invert();
+    const fwd = new THREE.Vector3(), up = new THREE.Vector3(), rt = new THREE.Vector3();
+    cam.matrixWorld.extractBasis(rt, up, fwd); fwd.negate();
+    const th = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const dd of [0.1, far * 0.35, far]) for (const sy of [-1, 1]) for (const sx of [-1, 1]) {
+      const p = cam.position.clone().addScaledVector(fwd, dd).addScaledVector(up, sy * dd * th).addScaledVector(rt, sx * dd * th * cam.aspect);
+      p.y = Math.max(-1, Math.min(p.y, 30)); // nothing to shadow far below the ground / high in the sky
+      p.applyMatrix4(sc.matrixWorldInverse);
+      x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y);
+    }
+    const R = Math.max(minR, Math.ceil((Math.max(x1 - x0, y1 - y0) / 2 + 1.5) / 2) * 2), tex = (2 * R) / this.sun.shadow.mapSize.x;
+    const cx = Math.round((x0 + x1) / 2 / tex) * tex, cy = Math.round((y0 + y1) / 2 / tex) * tex;
+    sc.left = cx - R; sc.right = cx + R; sc.bottom = cy - R; sc.top = cy + R; sc.near = 20; sc.far = 560; sc.updateProjectionMatrix();
+    return R;
+  }
   private actor(i: number) { while (this.actors.length <= i) this.actors.push(new Actor(this.root)); return this.actors[i]; }
   private fx(i: number) { while (this.fxs.length <= i) this.fxs.push(new Fx(this.root)); return this.fxs[i]; }
 
@@ -116,11 +142,8 @@ export class FukuokaWorld implements WorldLike {
     this.hemi.color.set(L.sky); this.hemi.groundColor.set(L.ground); this.hemi.intensity = L.hemiI;
     this.sun.color.set(L.sunCol); this.sun.intensity = L.sunI;
     const indoor = d.set === "apt" || d.set === "prosInt" || d.set === "interro";
-    const Rr = THREE.MathUtils.clamp(dist * 1.15 + (indoor ? 3 : 7), indoor ? 5 : 12, 60);
-    this.sun.position.copy(focus).addScaledVector(sunDir, 220); this.sun.target.position.copy(focus);
-    const sc = this.sun.shadow.camera;
-    sc.left = -Rr; sc.right = Rr; sc.top = Rr; sc.bottom = -Rr; sc.near = 20; sc.far = 480; sc.updateProjectionMatrix();
-    this.sun.shadow.bias = L.bias; this.sun.shadow.normalBias = L.normalBias * (Rr / 12);
+    const Rr = this.fitShadow(cam, focus, sunDir, indoor ? 14 : 75, indoor ? 4 : 12);
+    this.sun.shadow.bias = L.bias; this.sun.shadow.normalBias = L.normalBias * Math.min(3, Rr / 12);
     TONE.uLitCol.value.set(...L.lit); TONE.uShadeCol.value.set(...L.shade); TONE.uShadeLift.value.set(...L.lift);
     TONE.uLambert.value = L.lambert; TONE.uSideK.value = L.sideK; TONE.uTerm.value = L.term; TONE.uBounce.value.set(...K.bounce); TONE.uSat.value = K.sat;
     CHAR.uCharTint.value.set(...L.charTint); CHAR.uCharShade.value = L.charShade; CHAR.uGrad.value = L.charGrad;
@@ -156,7 +179,7 @@ export class FukuokaWorld implements WorldLike {
     S.knife3d.visible = kl < 0.98; S.knife3d.position.y = 1.12 + 0.55 * kl * kl;
     S.card3d.visible = P.card !== false;
     S.stamp3d.visible = P.stamp !== null && P.stamp !== undefined;
-    S.stamp3d.position.set(P.stampX ?? 0, 0.79 + (P.stamp ?? 0), -0.6);
+    S.stamp3d.position.set(P.stampX ?? 0.3, 0.79 + (P.stamp ?? 0), P.stampZ ?? -0.98);
     S.stampMark.visible = (P.mark ?? 0) > 0;
     // wall clocks: the second hand ticks once a second, minute / hour hands sweep (time of day h0 + story time)
     for (const k of S.clocks) {
@@ -190,6 +213,16 @@ export class FukuokaWorld implements WorldLike {
       used.push(a);
     }
     for (let i = ai; i < this.actors.length; i++) this.actors[i].mesh.visible = false;
+    // real 3D arms: from the card's shoulder joint (design units -> the billboard's plane) to the 3D prop's handle
+    let li = 0;
+    for (const ln of st.links ?? []) {
+      const p = ln.place, s2 = p.scale ?? 1, wx = p.x + O.x, wy = p.y + O.y, wz = p.z + O.z;
+      const yaw = p.yaw ?? Math.atan2(cam.position.x - wx, cam.position.z - wz), side = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+      const S0 = new THREE.Vector3(wx, wy + (975 - ln.from[1]) * SU * s2 * (p.sy ?? 1), wz).addScaledVector(side, (ln.from[0] - 300) * SU * s2 * (p.sx ?? 1));
+      while (this.arms.length <= li) this.arms.push(new Arm3D(this.root));
+      this.arms[li++].set(S0, new THREE.Vector3(...ln.to).add(O), side, SU * s2, ln.sleeve, ln.cuff, ln.skin);
+    }
+    for (let i = li; i < this.arms.length; i++) this.arms[i].hide();
     let fi = 0;
     const fused: Fx[] = [];
     for (const p of st.fx) {

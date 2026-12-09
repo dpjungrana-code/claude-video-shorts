@@ -1,41 +1,41 @@
 // CrowdSystem: lightweight background commuters in dark Japanese business suits (スーツ) that make a street feel alive.
 // ONE instanced, camera-facing quad mesh for every person (+ one instanced contact-shadow mesh): a single draw call,
-// whatever the head count. The drawings come from one canvas atlas painted once with the cast's own bean-head
-// construction (toon.ts): per variant 4 side-walk frames, a front-walk frame and a standing frame. Positions are pure
-// functions of time (looping lanes + standing spots), so every frame renders identically in any order.
+// whatever the head count. The drawings come from one canvas atlas painted once with the SAME articulated
+// CharacterRig as the cast (rig.ts: same ink weight, face shading, proportions): per look 8 profile-walk frames, 4
+// front-walk, 4 back-walk and a standing frame; the walk frame comes from the distance walked (planted feet). Positions
+// are pure functions of time (looping lanes + standing spots), so every frame renders identically in any order.
 // Lives on the NOINK layer (the world ink pass never outlines the quads); tinted per light by the world.
 import * as THREE from "three";
-import { Pen, bodyFront, bodySide, Outfit, INK } from "./toon";
+import { Pen } from "./toon";
 import { SU } from "./cast";
 import { NOINK } from "./ink";
+import { drawRig, Look, RigPose } from "./rig";
 
-const COLS = 6, CW = 240, CH = 400, K = CW / 600; // atlas cell = the 600 x 1000 card design at 0.4
-const SUITS: Outfit[] = [
-  { jacket: "#262a35", pants: "#20232c", boots: INK, hat: "hair", hair: "#15110f", skin: "#f0c9a4", tie: "#3a5a8a" },
-  { jacket: "#1d2130", pants: "#1a1d27", boots: INK, hat: "hair", hair: "#2a2018", skin: "#e9c09a", tie: "#8a2a3a" },
-  { jacket: "#353943", pants: "#2c2f38", boots: "#2a2220", hat: "longhair", hair: "#1a1414", skin: "#f3d2b2", tie: "#f1ece0" },
-  { jacket: "#2e3344", pants: "#252a38", boots: INK, hat: "hair", hair: "#3a3a40", skin: "#dcb08a", tie: "#2f6a4a", glasses: true },
-  { jacket: "#3b3e46", pants: "#30333b", boots: INK, hat: "hair", hair: "#101010", skin: "#efc6a0", tie: "#c8a03a" },
-  { jacket: "#24324a", pants: "#1f2a3d", boots: "#2a2220", hat: "longhair", hair: "#3a2418", skin: "#f5d4b5", tie: "#f1ece0" },
-];
-const ROWS = SUITS.length;
-
-let atlas: THREE.CanvasTexture | null = null;
-const getAtlas = () => {
-  if (atlas) return atlas;
+// atlas cell = the 600 x 1000 card design at 0.32; per look: 8 profile-walk frames, 4 front-walk, 4 back-walk, 1 standing
+const CW = 192, CH = 320, K = CW / 600, PROF = 0, FRONTW = 8, BACKW = 12, STAND = 16, COLS = 17;
+const CYCLE = 2 * 190 * SU; // one walk cycle (two steps) in metres: the drawn feet stay planted at this pace
+const atlases = new Map<string, THREE.CanvasTexture>();
+const getAtlas = (looks: Look[]) => {
+  const key = looks.map((l) => l.name).join(",");
+  let a = atlases.get(key);
+  if (a) return a;
   const cv = document.createElement("canvas");
-  cv.width = COLS * CW; cv.height = ROWS * CH;
+  cv.width = COLS * CW; cv.height = looks.length * CH;
   const g = cv.getContext("2d")!;
-  SUITS.forEach((o, r) => {
-    const cell = (c: number, draw: (p: Pen) => void) => { g.setTransform(K, 0, 0, K, c * CW, r * CH); draw(new Pen(g)); };
-    for (let c = 0; c < 4; c++) cell(c, (p) => bodySide(p, o, { mode: "march", phase: c / 4, stride: 0.75, seed: r + 2 }));
-    cell(4, (p) => bodyFront(p, o, { mode: "stroll", phase: 0.25, seed: r + 2, prop: r % 2 ? "bag" : null }));
-    cell(5, (p) => bodyFront(p, o, { mode: "stand", seed: r + 2, prop: r % 3 === 0 ? ["phone", 0] : null }));
+  const base: RigPose = { yaw: 0, mode: "walk", phase: 0, amp: 0.85, emo: "neutral", mouth: "closed", lid: 0, gaze: [0, 0], gesture: "rest", k: 0, light: -2.1 };
+  looks.forEach((L, r) => {
+    const cell = (c: number, P: Partial<RigPose>) => { g.setTransform(K, 0, 0, K, c * CW, r * CH); drawRig(new Pen(g), L, { ...base, ...P }); };
+    const bag: Partial<RigPose> = r % 2 ? { gesture: "bag" } : {};
+    for (let c = 0; c < 8; c++) cell(PROF + c, { yaw: 90, phase: c / 8, ...bag });
+    for (let c = 0; c < 4; c++) cell(FRONTW + c, { yaw: 0, phase: c / 4, ...bag });
+    for (let c = 0; c < 4; c++) cell(BACKW + c, { yaw: 180, phase: c / 4, ...bag });
+    cell(STAND, { yaw: 14, mode: "stand", amp: 0, gesture: r % 3 === 0 ? "phone" : "rest", k: 0, gaze: [0, 0.6] });
   });
   g.setTransform(1, 0, 0, 1, 0, 0);
-  atlas = new THREE.CanvasTexture(cv);
-  atlas.colorSpace = THREE.SRGBColorSpace; atlas.anisotropy = 8;
-  return atlas;
+  a = new THREE.CanvasTexture(cv);
+  a.colorSpace = THREE.SRGBColorSpace; a.anisotropy = 8;
+  atlases.set(key, a);
+  return a;
 };
 let blobTex: THREE.CanvasTexture | null = null;
 const getBlob = () => {
@@ -58,28 +58,30 @@ export const sidewalkAgents = (o: { x0: number; x1: number; z0: number; z1: numb
   for (let i = 0; i < o.n; i++) {
     const stand = i < (o.standing ?? 0), dir = r(i * 3) < 0.5 ? -1 : 1;
     out.push({ x: o.x0 + (o.x1 - o.x0) * r(i * 3 + 1), z: o.z0 + (o.z1 - o.z0) * r(i * 3 + 2), y: o.y, dx: 0, dz: stand ? 0 : dir,
-      speed: 1.0 + 0.35 * r(i * 7), zmin: o.z0, len: o.z1 - o.z0, phase: r(i * 11), variant: i % ROWS, stand });
+      speed: 1.0 + 0.35 * r(i * 7), zmin: o.z0, len: o.z1 - o.z0, phase: r(i * 11), variant: i, stand });
   }
   return out;
 };
 
 export class CrowdSystem {
   mesh: THREE.InstancedMesh; blobs: THREE.InstancedMesh; mat: THREE.MeshBasicMaterial;
-  private agents: Agent[]; private uvo: THREE.InstancedBufferAttribute;
+  private agents: Agent[]; private uvo: THREE.InstancedBufferAttribute; private rows: number;
   private m = new THREE.Matrix4(); private q = new THREE.Quaternion(); private s = new THREE.Vector3(); private p = new THREE.Vector3(); private e = new THREE.Euler();
-  constructor(parent: THREE.Object3D, agents: Agent[]) {
-    this.agents = agents;
+  /** looks: the commuter designs (CharacterRig, same construction as the cast) */
+  constructor(parent: THREE.Object3D, agents: Agent[], looks: Look[]) {
+    this.agents = agents; this.rows = looks.length;
+    const ROWS = looks.length;
     const geo = new THREE.PlaneGeometry(600 * SU, 1000 * SU);
     geo.translate(0, (975 - 500) * SU, 0);
     this.uvo = new THREE.InstancedBufferAttribute(new Float32Array(agents.length * 2), 2);
     geo.setAttribute("uvo", this.uvo);
-    this.mat = new THREE.MeshBasicMaterial({ map: getAtlas(), alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color(1, 1, 1) });
+    this.mat = new THREE.MeshBasicMaterial({ map: getAtlas(looks), alphaTest: 0.5, side: THREE.DoubleSide, color: new THREE.Color(1, 1, 1) });
     this.mat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace("#include <common>", "#include <common>\nattribute vec2 uvo;")
         .replace("#include <uv_vertex>", `#include <uv_vertex>\n#ifdef USE_MAP\n vMapUv = vMapUv * vec2(${(1 / COLS).toFixed(6)}, ${(1 / ROWS).toFixed(6)}) + uvo;\n#endif`);
     };
-    this.mat.customProgramCacheKey = () => "crowd1";
+    this.mat.customProgramCacheKey = () => "crowd2|" + ROWS;
     this.mesh = new THREE.InstancedMesh(geo, this.mat, agents.length);
     this.mesh.frustumCulled = false; this.mesh.layers.set(NOINK); this.mesh.renderOrder = 1;
     this.blobs = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.62, 0.42).rotateX(-Math.PI / 2),
@@ -98,14 +100,19 @@ export class CrowdSystem {
         const L = Math.abs(a.len ?? 20), z0 = a.zmin ?? a.z - L / 2, d = (a.speed ?? 1.1) * t;
         z = z0 + ((((a.z - z0) + dz * d) % L) + L) % L;
       }
-      const tx = cam.x - x, tz = cam.z - z, tl = Math.hypot(tx, tz) || 1, cosv = walking ? Math.abs((tx * dx + tz * dz) / tl) : 1;
-      const side = walking && cosv < 0.6, mirror = side && dx * right.x + dz * right.z < 0;
-      const frame = side ? Math.floor((t * 2.2 + (a.phase ?? 0) * 4) * 4) % 4 : walking ? 4 : 5;
-      const v = a.variant ?? i % ROWS;
-      this.uvo.setXY(i, frame / COLS, 1 - (v + 1) / ROWS);
+      const tx = cam.x - x, tz = cam.z - z, tl = Math.hypot(tx, tz) || 1, cosv = walking ? (tx * dx + tz * dz) / tl : 1;
+      // walk frame from the distance walked (feet planted); facing: toward the lens = front, away = back, else profile
+      const dist = (a.speed ?? 1.1) * t + (a.phase ?? 0) * CYCLE, cyc = dist / CYCLE;
+      let frame = STAND, mirror = false;
+      if (walking) {
+        if (cosv > 0.62) frame = FRONTW + (Math.floor(cyc * 4) % 4);
+        else if (cosv < -0.62) frame = BACKW + (Math.floor(cyc * 4) % 4);
+        else { frame = PROF + (Math.floor(cyc * 8) % 8); mirror = dx * right.x + dz * right.z < 0; }
+      }
+      const v = (a.variant ?? i) % this.rows;
+      this.uvo.setXY(i, frame / COLS, 1 - (v + 1) / this.rows);
       this.e.set(0, Math.atan2(tx, tz), 0); this.q.setFromEuler(this.e);
-      const bob = walking ? 0.012 * Math.abs(Math.sin(t * 2.2 * Math.PI * 2 + i)) : 0;
-      this.p.set(x, (a.y ?? 0) + bob, z); this.s.set(mirror ? -1 : 1, 1, 1);
+      this.p.set(x, a.y ?? 0, z); this.s.set(mirror ? -1 : 1, 1, 1);
       this.mesh.setMatrixAt(i, this.m.compose(this.p, this.q, this.s));
       this.p.set(x, (a.y ?? 0) + 0.02, z); this.s.set(1, 1, 1); this.q.identity();
       this.blobs.setMatrixAt(i, this.m.compose(this.p, this.q, this.s));

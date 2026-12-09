@@ -121,7 +121,9 @@ const timeline = loadTimeline(tlPath);
 const gl = opt("gl", defaultGl);
 if (gl === "swangle") console.warn("WARNING: --gl swangle is CPU software WebGL (minutes per frame).");
 const chromiumOptions = chromium(gl);
-const browser = await openBrowser("chrome", { chromiumOptions, chromeMode, logLevel });
+// close, but never wait more than 15 s on a browser whose tabs crashed
+const closeBrowser = (b) => Promise.race([b.close({ silent: true }).catch(() => undefined), new Promise((r) => setTimeout(r, 15000))]);
+let browser = await openBrowser("chrome", { chromiumOptions, chromeMode, logLevel });
 const composition = await selectComposition({ serveUrl, id: compId, inputProps: timeline, chromiumOptions, puppeteerInstance: browser, chromeMode, logLevel, timeoutInMilliseconds: 180000 });
 console.log(`composition ${composition.id}: ${composition.width}x${composition.height} @ ${composition.fps} fps, ${composition.durationInFrames} frames (gl=${gl}, ${chromeMode})`);
 const scale = parseScale(opt("scale", mode === "stills" ? "0.5" : "1"));
@@ -167,7 +169,10 @@ if (mode === "stills") {
         break;
       } catch (e) {
         if (c === 1 || !/memory|crash/i.test(String(e?.message ?? e))) throw e;
-        console.log(`  out of memory with ${c} tabs -> retrying with ${Math.max(1, Math.floor(c / 2))}`);
+        console.log(`  out of memory with ${c} tabs -> retrying with ${Math.max(1, Math.floor(c / 2))} in a fresh browser`);
+        // the crash takes the browser down with it: reusing it fails at once with "Target closed"
+        await closeBrowser(browser);
+        browser = await openBrowser("chrome", { chromiumOptions, chromeMode, logLevel });
       }
     }
     const files = fs.readdirSync(tmp).filter((f) => f.endsWith(".png")).sort((a, b) => Number(a.match(/(\d+)\.png$/)[1]) - Number(b.match(/(\d+)\.png$/)[1]));
@@ -196,4 +201,6 @@ if (mode === "stills") {
   });
   console.log(`silent video -> ${out}  (${Math.round(composition.width * scale)}x${Math.round(composition.height * scale)} @ ${composition.fps} fps, ${(secs(t0) / 60).toFixed(1)} min)`);
 }
-await browser.close({ silent: true });
+await closeBrowser(browser);
+// a browser that lost a tab to an out-of-memory crash can leave handles open: the work is written, so leave
+process.exit(0);

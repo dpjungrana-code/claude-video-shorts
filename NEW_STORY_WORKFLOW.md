@@ -13,7 +13,7 @@ A scene is 8–20 s. Inside it, let a character change emotion or prop every 1.5
 
 ---
 
-## Step 1 · Drop the voice (and optional cast sheets) in Drive
+## Step 1 · Drop the voice in Drive (cast sheets are opt-in)
 
 ```
 MyDrive/claude_video_shorts_media/<MEDIA_DIR>/
@@ -32,7 +32,9 @@ Each cast sheet is a **3×2 grid** of the same character, full body, plain white
 Colab Setup copies them into the project and removes the background with an **outer-border flood fill** (only the
 backdrop connected to the image edge goes; white eyes, shirts and gloves stay opaque; JPEG noise tolerated). Names the
 engine looks for: `man`, `girlfriend` (or `gf`, `woman`), `officer` (or `police`, `cop`), `prosecutor` (or `pros`).
-A missing sheet = that character is drawn as the bean-head cartoon. Nothing else changes, so you can start without any.
+Sheets are **off by default**: every character (and the crowd) is the articulated living rig (walk cycle, lip-sync
+from the voice, blinks, facing, props in hand), styled in `src/castlooks.ts`. To use sheets instead, set
+`"static_cast_sheets": true` in the project's `project.json`; a missing sheet still falls back to the rig.
 
 ## Step 2 · Write the scene timeline (`projects/<name>/project.json`)
 

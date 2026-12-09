@@ -36,10 +36,20 @@ beat. Everything is still a pure function of the frame (renders in any order, in
   shocked thinking pleading smug`), pose and hand-held prop (`knife phone notebook handcuffs card stamp box hammer`)
   every ~1.5–3 s; blink on each switch, squash-and-stretch beat pop, breathing, mouths flap on spoken words. Drawn
   faces gained brows, tears, sweat drops, the anger vein, wailing / pleading mouths (`toon.ts`).
-* **AI emotion sheets** (`sprites.ts`): `public/cast/<name>.(png|jpg|jpeg|webp)`, a 3×2 grid (top *laugh cry
+* **living character rig** (`rig.ts`, the default for every cast member AND the crowd): one Canvas2D `drawRig()`
+  redrawn per frame from a `Look` (hair style, glasses, bindi, zip jacket / suit / police uniform with badge, tie,
+  pin, duty belt, gloves, peaked cap) and a `RigPose`. Two-segment legs walk by distance travelled (feet stay
+  planted), settle when stopped and bend when seated; six facings from yaw (front, 3/4, profile, back), turned toward
+  the `faceTo` partner; shoulder→elbow→wrist IK puts props in a gripping hand (cuffs on both wrists, the stamp in the
+  prosecutor's hand, `arm3d.ts` for a real 3D arm reaching onto the desk); five lip shapes from
+  `build/lipsync.json` (30 fps RMS envelope of the voice) shaded by emotion; blinks every 2.5–4.5 s, pupil gaze,
+  wedge brows, tears / sweat / anger vein; sun-following crescent face shading and thick-thin ink lines.
+  Looks for this story live in `projects/dpjung_fukuoka_25d/src/castlooks.ts`.
+* **AI emotion sheets** (`sprites.ts`, **opt-in**: `"static_cast_sheets": true` in project.json, default false):
+  `public/cast/<name>.(png|jpg|jpeg|webp)`, a 3×2 grid (top *laugh cry
   angry*, bottom *shocked thinking talk*), background removed by an **outer-border flood fill** (white with JPEG
   tolerance min(RGB) > 235, 1 px feathered rim) so white eyes / shirts / gloves stay opaque; sliced, trimmed, and
-  given the beat's hand-held prop and a seated crop. A character without a sheet is the drawn bean-head.
+  given the beat's hand-held prop and a seated crop. Off by default, a character without a sheet, or one with a `look`, uses the rig.
   `pipeline.py cast` does the same keying ahead of time (Colab Setup runs it on `<MEDIA_DIR>/cast/`).
 * **world kit**: `windows.ts` (instanced lit / unlit window grids with HDR glow, an instanced skyline `City` with roof
   beacons), `crowd.ts` (instanced, billboarded commuters in suits looping on sidewalks), `patrolcar.ts` (Crown-style
@@ -63,8 +73,9 @@ src/engine/                  the reusable engine (upstream files + the changes a
   Overlay.tsx fonts.ts       captions / watermark / CTA, bundled Noto fonts (Bold + Black)
   Motion.tsx                 date badges, 不起訴 stamp slam, speed lines, pops
   camera.ts                  continuous camera rig + the named moves
-  emote.ts perform.ts        per-beat acting -> a card (sheet or drawn bean-head)
-  sprites.ts                 optional AI emotion sheets (flood-fill keying, slicing)
+  emote.ts perform.ts        per-beat acting -> a living rig card (or an opt-in sheet)
+  rig.ts arm3d.ts            articulated Canvas2D character rig, 3D reaching arm
+  sprites.ts                 opt-in AI emotion sheets (flood-fill keying, slicing)
   crowd.ts windows.ts        instanced commuters, lit window grids, skyline
   patrolcar.ts               the curved パトカー
   timeline.ts                the timeline contract written by pipeline.py
